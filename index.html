@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <meta name="theme-color" content="#000000" />
-<link rel="icon" href="data:," />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" />
+<meta name="apple-mobile-web-app-title" content="大会運営" />
+<link rel="icon" type="image/svg+xml" href="poker-manager-icon.svg" />
+<link rel="apple-touch-icon" href="poker-manager-icon.png" />
+<link rel="manifest" href="manifest.webmanifest" />
 <title>ポーカー大会運営</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1854,7 +1859,13 @@ function renderTimer(){
      保存名を変えたらそのまま追随し、削除されたら適用時の名前を残す */
   var appliedSv = t.appliedStructureId ? savedById(t.appliedStructureId) : null;
   $("tm-title").textContent =
+    state.tournamentName || childSync.tournamentName ||
     (appliedSv && appliedSv.name) || t.appliedStructureName || "—";
+  var tournamentTitle=state.tournamentName || childSync.tournamentName || "";
+  if(tournamentTitle){
+    var browserTitle=tournamentTitle+" — ポーカー大会運営";
+    if(document.title!==browserTitle)document.title=browserTitle;
+  }
   $("tm-level").textContent = eff.finished ? "FINISHED"
     : isBreak ? "BREAK" : "LEVEL " + playNumbers[eff.idx];
   var dur = timerLevelDurMs(eff.idx);
@@ -3225,13 +3236,15 @@ function initChildMode(){
   });
   $("child-share-twitter").addEventListener("click",function(){
     if(!childState||!childState.noMoreEntry){toast("順位記録待ちです");return;}
-    var text="【"+(childState.tournamentName||childState.timer.name||"ポーカー大会")+"】最終順位\n";
+    var tournamentName=childState.tournamentName||childState.timer.name||"ポーカー大会";
+    var text="【"+tournamentName+"】最終順位\n";
     var snap=childState.noMoreEntry, aliveN=snap.aliveIds.length, rows=[];
     childState.finishOrder.forEach(function(id,i){rows.push({place:aliveN-i,id:id});});
     var left=snap.aliveIds.filter(function(id){return childState.finishOrder.indexOf(id)<0;});
     if(left.length===1)rows.push({place:1,id:left[0]});
     rows.sort(function(a,b){return a.place-b.place});
     rows.forEach(function(r){var p=childState.players.filter(function(x){return x.id===r.id;})[0];text+=r.place+"位 "+(p?childDisplayName(p):"?")+"\n";});
+    text+="\nポーカー大会運営アプリ\nhttps://keikarch.github.io/poker-tournament-manager/";
     window.open("https://twitter.com/intent/tweet?text="+encodeURIComponent(text),"_blank","noopener,noreferrer");
   });
 }
@@ -3248,9 +3261,10 @@ if(IS_CHILD){
   initChildMode();
 }else{
   initParentSync();
-  $("child-tournament-name").addEventListener("change",function(){
-    var name=this.value.trim();
+  function updateTournamentName(input){
+    var name=input.value.trim();
     state.tournamentName=name;
+    document.title=name ? name+" — ポーカー大会運営" : "ポーカー大会運営";
     if(name && !childSync.tournamentName){
       childSync.room=tournamentRoomCode(name);
       childSync.tournamentName=name;
@@ -3263,8 +3277,11 @@ if(IS_CHILD){
       renderChildShare();
       scheduleChildPublish();
     }
+    renderTimer();
     save();
-  });
+  }
+  $("child-tournament-name").addEventListener("input",function(){updateTournamentName(this);});
+  $("child-tournament-name").addEventListener("change",function(){updateTournamentName(this);});
   $("child-new-room").addEventListener("click",function(){
     var name=$("child-tournament-name").value.trim();
     if(!name){toast("大会名を入力してください");$("child-tournament-name").focus();return;}
