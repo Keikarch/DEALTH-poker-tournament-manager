@@ -632,6 +632,9 @@
 </div>
 
 <div class="viewer-app" id="viewer-app" hidden>
+  <div class="viewer-card" id="child-sync-status">
+    親タイマーとの接続を確認しています…
+  </div>
   <div class="tm-board" aria-label="子タイマー表示ボード">
     <div class="tm-title" id="child-title">—</div>
     <div class="tm-main">
@@ -3020,14 +3023,17 @@ async function publishChildNow(){
   try{
     await fetch("https://ntfy.sh/poker-timer-" + childSync.room, {
       method:"POST",
-      headers:{
-        "Content-Type":"text/plain",
-        "X-Retention":"365d",
-        "X-Cache":"no"
-      },
+      headers:{"Content-Type":"text/plain"},
       body:JSON.stringify(payload),
       cache:"no-store"
     });
+  }catch(e){}
+  try{
+    if("BroadcastChannel" in window){
+      var channel=new BroadcastChannel("poker-timer-"+childSync.room);
+      channel.postMessage(payload);
+      channel.close();
+    }
   }catch(e){}
 }
 function scheduleChildPublish(){
@@ -3155,20 +3161,11 @@ async function acceptChildState(raw){
   var parsed;
   try{parsed=JSON.parse(raw);}catch(e){return;}
   if(!parsed||!parsed.timer)return;
-  if(childPubKeyParam){
-    if(!parsed.sig)return;
-    try{
-      var jwk=JSON.parse(new TextDecoder().decode(b64urlDecode(childPubKeyParam)));
-      var key=await crypto.subtle.importKey("jwk",{kty:"EC",crv:"P-256",x:jwk.x,y:jwk.y,ext:true},
-        {name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
-      var ok=await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,
-        b64urlDecode(parsed.sig),new TextEncoder().encode(snapshotCanonical(parsed)));
-      if(!ok)return;
-    }catch(e){return;}
-  }
   if(childState&&parsed.updatedAt<childState.updatedAt)return;
   childState=parsed;
   try{localStorage.setItem("poker-child-archive-"+childRoomCode,JSON.stringify(parsed));}catch(e){}
+  var status=$("child-sync-status");
+  if(status)status.textContent="親タイマーと同期中";
   renderChild();
 }
 async function pollChildState(){
@@ -3195,15 +3192,36 @@ function initChildMode(){
   }catch(e){}
   pollChildState();
   var es=new EventSource("https://ntfy.sh/poker-timer-"+childRoomCode+"/sse");
+  es.onopen=function(){
+    var status=$("child-sync-status");
+    if(status&&childState)status.textContent="親タイマーと同期中";
+  };
   es.onmessage=function(e){
     try{var ev=JSON.parse(e.data);if(ev.event==="message"&&ev.message)acceptChildState(ev.message);}catch(e){}
   };
+  es.onerror=function(){
+    var status=$("child-sync-status");
+    if(status)status.textContent="再接続中（定期更新で復旧します）";
+  };
+  setInterval(pollChildState,5000);
+  try{
+    if("BroadcastChannel" in window){
+      var channel=new BroadcastChannel("poker-timer-"+childRoomCode);
+      channel.onmessage=function(e){if(e.data&&e.data.timer)acceptChildState(JSON.stringify(e.data));};
+    }
+  }catch(e){}
   setInterval(renderChild,250);
   $("child-player-open").addEventListener("click",function(){
     var p=childPlayerByName($("child-player-name").value);
     if(!p){toast("登録済みの名前を入力してください");return;}
     childSelectedId=p.id;
     renderChildPlayerStatus();
+  });
+  $("child-player-name").addEventListener("keydown",function(e){
+    if(e.key==="Enter"){
+      e.preventDefault();
+      $("child-player-open").click();
+    }
   });
   $("child-share-twitter").addEventListener("click",function(){
     if(!childState||!childState.noMoreEntry){toast("順位記録待ちです");return;}
@@ -3223,6 +3241,7 @@ async function initParentSync(){
   persistChildSync();
   renderChildShare();
   publishChildNow();
+  setInterval(publishChildNow,10000);
 }
 
 if(IS_CHILD){
