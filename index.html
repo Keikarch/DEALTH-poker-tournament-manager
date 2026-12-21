@@ -475,8 +475,8 @@
 
     <div class="box" id="tm-share-panel">
       <h2><span class="num" style="margin:0 8px 0 0">03</span>CHILD TIMER — 共有</h2>
-      <label for="child-tournament-name">大会名（URLに反映）</label>
-      <input id="child-tournament-name" type="text" maxlength="60" placeholder="例: 2026 WINTER OPEN" autocomplete="off" />
+      <p class="applied-line">大会名 <b id="share-tournament-name">ストラクチャーを選択してください</b></p>
+      <p class="hint">大会名には適用中のストラクチャー名を使用します。</p>
       <div class="share-grid">
         <div class="qr-box" id="child-qr" aria-label="子タイマーのQRコード"></div>
         <div class="share-side">
@@ -1678,6 +1678,11 @@ function savedById(id){
   (state.savedStructures || []).forEach(function(sv){ if(sv.id === id) found = sv; });
   return found;
 }
+function activeTournamentName(){
+  var t = state.timer;
+  var applied = t.appliedStructureId ? savedById(t.appliedStructureId) : null;
+  return (applied && applied.name) || t.appliedStructureName || t.name || "ポーカートーナメント";
+}
 /* 保存・適用できる形か。問題なければ空文字 */
 function structureIssue(levels){
   if(!levels || !levels.length) return "レベルがありません";
@@ -1855,14 +1860,8 @@ function renderTimer(){
   var playNo = 0, playNumbers = [];
   t.levels.forEach(function(lv, i){ if(lv[4] !== 1) playNo++; playNumbers[i] = playNo; });
 
-  /* ボードのタイトルは適用中のストラクチャーの保存名。
-     保存名を変えたらそのまま追随し、削除されたら適用時の名前を残す */
-  var appliedSv = t.appliedStructureId ? savedById(t.appliedStructureId) : null;
-  $("tm-title").textContent =
-    state.tournamentName || (typeof childSync !== "undefined" && childSync.tournamentName) ||
-    (appliedSv && appliedSv.name) || t.appliedStructureName || "—";
-  var tournamentTitle=state.tournamentName ||
-    (typeof childSync !== "undefined" && childSync.tournamentName) || "";
+  $("tm-title").textContent = activeTournamentName();
+  var tournamentTitle=activeTournamentName();
   if(tournamentTitle){
     var browserTitle=tournamentTitle+" — ポーカー大会運営";
     if(document.title!==browserTitle)document.title=browserTitle;
@@ -2986,15 +2985,12 @@ function persistChildSync(){
   try{ localStorage.setItem(SYNC_KEY, JSON.stringify(childSync)); }catch(e){}
 }
 function childSnapshot(){
+  var tournamentName = activeTournamentName();
   return {
     updatedAt:Date.now(),
-    tournamentName:state.tournamentName ||
-      childSync.tournamentName ||
-      state.timer.appliedStructureName ||
-      state.timer.name ||
-      "ポーカートーナメント",
+    tournamentName:tournamentName,
     timer:{
-      name:state.timer.appliedStructureName || state.timer.name || "—",
+      name:tournamentName,
       stack:state.timer.stack, addonChips:state.timer.addonChips,
       levels:state.timer.levels, lv:state.timer.lv, running:state.timer.running,
       endsAt:state.timer.endsAt, remainMs:state.timer.remainMs
@@ -3010,7 +3006,8 @@ function childSnapshot(){
     }),
     noMoreEntry:state.noMoreEntry ? {
       aliveIds:state.noMoreEntry.aliveIds.slice(),
-      preBustedIds:(state.noMoreEntry.preBustedIds||[]).slice()
+      preBustedIds:(state.noMoreEntry.preBustedIds||[]).slice(),
+      entries:state.noMoreEntry.entries
     } : null,
     finishOrder:state.finishOrder.slice()
   };
@@ -3065,10 +3062,7 @@ function childViewerURL(){
 function renderChildShare(){
   var url = childViewerURL();
   var link = $("child-url"), warning = $("child-share-warning"), qr = $("child-qr");
-  var nameInput=$("child-tournament-name");
-  if(document.activeElement !== nameInput){
-    nameInput.value=state.tournamentName || childSync.tournamentName || "";
-  }
+  $("share-tournament-name").textContent=activeTournamentName();
   link.textContent = url || "HTTP/HTTPSで公開したページのURLが必要です";
   warning.hidden = !!url;
   if(!url){
@@ -3128,6 +3122,25 @@ function childPlayerByName(raw){
   var value=String(raw||"").trim();
   return childState.players.filter(function(p){return childDisplayName(p)==value || String(p.no)==value;})[0]||null;
 }
+function childFinalRank(playerId){
+  if(!childState || !childState.noMoreEntry) return null;
+  var snapshot=childState.noMoreEntry;
+  var aliveN=snapshot.aliveIds.length;
+  var finishIndex=childState.finishOrder.indexOf(playerId);
+  if(finishIndex>=0) return aliveN-finishIndex;
+  var remaining=snapshot.aliveIds.filter(function(id){
+    return childState.finishOrder.indexOf(id)<0;
+  });
+  return remaining.length===1 && remaining[0]===playerId &&
+    childState.finishOrder.length===aliveN-1 ? 1 : null;
+}
+function childEntryCount(){
+  if(!childState || !childState.noMoreEntry) return 0;
+  var snapshot=childState.noMoreEntry;
+  var entries=Number(snapshot.entries);
+  return entries>0 ? entries :
+    snapshot.aliveIds.length+(snapshot.preBustedIds||[]).length;
+}
 function renderChildPlayerStatus(){
   var card=$("child-player-status");
   if(!childSelectedId){card.hidden=true;return;}
@@ -3141,15 +3154,10 @@ function renderChildPlayerStatus(){
     if(found){seat={table:ti+1,seat:found.seat};break;}
   }
   $("child-player-seat").textContent=p.busted?"BUST / 離席":seat?"TABLE "+seat.table+" — SEAT "+seat.seat:"席未配席";
-  var rank=null;
-  if(childState.noMoreEntry){
-    var aliveN=childState.noMoreEntry.aliveIds.length;
-    var fi=childState.finishOrder.indexOf(p.id);
-    if(fi>=0)rank=aliveN-fi;
-    else if(childState.noMoreEntry.aliveIds.indexOf(p.id)>=0 && childState.finishOrder.length===aliveN-1 &&
-      childState.noMoreEntry.aliveIds.filter(function(id){return childState.finishOrder.indexOf(id)<0;})[0]===p.id)rank=1;
-  }
-  $("child-player-rank").textContent=rank?"最終順位："+rank+"位":p.busted?"順位は記録待ち":"現在残存中";
+  var rank=childFinalRank(p.id);
+  $("child-player-rank").textContent=rank
+    ?"最終順位："+rank+"位/"+childEntryCount()+"エントリー"
+    :p.busted?"順位は記録待ち":"現在残存中";
 }
 function renderChildResults(){
   var box=$("child-result");
@@ -3237,15 +3245,15 @@ function initChildMode(){
   });
   $("child-share-twitter").addEventListener("click",function(){
     if(!childState||!childState.noMoreEntry){toast("順位記録待ちです");return;}
+    if(!childSelectedId){toast("先に参加者名を入力して表示してください");return;}
+    var player=childState.players.filter(function(p){return p.id===childSelectedId;})[0];
+    if(!player){toast("参加者情報が見つかりません");return;}
+    var rank=childFinalRank(player.id);
+    if(!rank){toast("この参加者の順位はまだ確定していません");return;}
     var tournamentName=childState.tournamentName||childState.timer.name||"ポーカー大会";
-    var text="【"+tournamentName+"】最終順位\n";
-    var snap=childState.noMoreEntry, aliveN=snap.aliveIds.length, rows=[];
-    childState.finishOrder.forEach(function(id,i){rows.push({place:aliveN-i,id:id});});
-    var left=snap.aliveIds.filter(function(id){return childState.finishOrder.indexOf(id)<0;});
-    if(left.length===1)rows.push({place:1,id:left[0]});
-    rows.sort(function(a,b){return a.place-b.place});
-    rows.forEach(function(r){var p=childState.players.filter(function(x){return x.id===r.id;})[0];text+=r.place+"位 "+(p?childDisplayName(p):"?")+"\n";});
-    text+="\nポーカー大会運営アプリ\nhttps://keikarch.github.io/poker-tournament-manager/";
+    var text=childDisplayName(player)+"は"+tournamentName+"で"+
+      rank+"位/"+childEntryCount()+"エントリーでした\n\n";
+    text+="ポーカー大会運営アプリ\nhttps://keikarch.github.io/poker-tournament-manager/";
     window.open("https://twitter.com/intent/tweet?text="+encodeURIComponent(text),"_blank","noopener,noreferrer");
   });
 }
@@ -3262,30 +3270,8 @@ if(IS_CHILD){
   initChildMode();
 }else{
   initParentSync();
-  function updateTournamentName(input){
-    var name=input.value.trim();
-    state.tournamentName=name;
-    document.title=name ? name+" — ポーカー大会運営" : "ポーカー大会運営";
-    if(name && !childSync.tournamentName){
-      childSync.room=tournamentRoomCode(name);
-      childSync.tournamentName=name;
-      persistChildSync();
-      renderChildShare();
-      publishChildNow();
-    }else{
-      childSync.tournamentName=name;
-      persistChildSync();
-      renderChildShare();
-      scheduleChildPublish();
-    }
-    renderTimer();
-    save();
-  }
-  $("child-tournament-name").addEventListener("input",function(){updateTournamentName(this);});
-  $("child-tournament-name").addEventListener("change",function(){updateTournamentName(this);});
   $("child-new-room").addEventListener("click",function(){
-    var name=$("child-tournament-name").value.trim();
-    if(!name){toast("大会名を入力してください");$("child-tournament-name").focus();return;}
+    var name=activeTournamentName();
     if(this.dataset.armed !== "1"){
       this.dataset.armed="1";
       this.textContent="もう一度押すと部屋を作り直す";
