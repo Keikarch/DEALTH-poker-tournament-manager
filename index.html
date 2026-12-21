@@ -1859,9 +1859,10 @@ function renderTimer(){
      保存名を変えたらそのまま追随し、削除されたら適用時の名前を残す */
   var appliedSv = t.appliedStructureId ? savedById(t.appliedStructureId) : null;
   $("tm-title").textContent =
-    state.tournamentName || childSync.tournamentName ||
+    state.tournamentName || (typeof childSync !== "undefined" && childSync.tournamentName) ||
     (appliedSv && appliedSv.name) || t.appliedStructureName || "—";
-  var tournamentTitle=state.tournamentName || childSync.tournamentName || "";
+  var tournamentTitle=state.tournamentName ||
+    (typeof childSync !== "undefined" && childSync.tournamentName) || "";
   if(tournamentTitle){
     var browserTitle=tournamentTitle+" — ポーカー大会運営";
     if(document.title!==browserTitle)document.title=browserTitle;
