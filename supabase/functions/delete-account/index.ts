@@ -36,6 +36,14 @@ Deno.serve(async (request) => {
     return new Response(deleteDataError.message, { status: 500 });
   }
 
+  const { error: deleteHistoryError } = await adminClient
+    .from("dealth_tournament_history")
+    .delete()
+    .eq("user_id", userId);
+  if (deleteHistoryError) {
+    return new Response(deleteHistoryError.message, { status: 500 });
+  }
+
   const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(userId);
   if (deleteUserError) {
     return new Response(deleteUserError.message, { status: 500 });

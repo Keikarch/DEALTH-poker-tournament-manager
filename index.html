@@ -65,6 +65,47 @@
   .cloud-status.saved i{background:#69c18a}
   .cloud-status.saving i{background:#e6b84a}
   .cloud-status.failed i{background:var(--warn)}
+  .brand-header{height:64px;justify-content:flex-start}
+  .brand-header .brand-link{flex:1}
+  .brand-header .brand-link img{width:220px;height:58px;object-fit:contain;object-position:left center}
+  .menu-button{width:44px;height:44px;padding:0;display:grid;place-content:center;background:transparent}
+  .menu-button span{display:block;width:20px;height:2px;background:var(--ink);margin:3px}
+  .drawer-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;opacity:0;pointer-events:none;transition:opacity .18s}
+  .drawer-backdrop.open{opacity:1;pointer-events:auto}
+  .drawer{position:fixed;left:0;top:0;bottom:0;width:min(340px,86vw);z-index:80;background:#111;border-right:1px solid var(--line-soft);transform:translateX(-100%);transition:transform .18s;display:flex;flex-direction:column}
+  .drawer.open{transform:none}
+  .drawer-header{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 16px;border-bottom:1px solid var(--line-soft)}
+  .drawer-header strong{font-family:var(--mono);letter-spacing:.12em}
+  .drawer-close{width:44px;padding:0;background:transparent;font-size:24px}
+  .drawer-nav{padding:10px}
+  .drawer-nav button{width:100%;text-align:left;background:transparent;border-bottom:1px solid var(--line-soft)!important;min-height:52px}
+  .drawer-account{margin:10px;padding:12px;border:1px solid var(--line-soft);background:#171717}
+  .drawer-account p{margin:0 0 10px;color:var(--dim);font-size:13px}
+  .drawer-account button{width:100%}
+  .drawer-user-email{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;margin-bottom:10px!important}
+  .landing{position:fixed;inset:0;z-index:60;background:#050505;display:grid;place-items:center;padding:24px}
+  .landing[hidden]{display:none}
+  .landing-inner{text-align:center;width:min(480px,100%)}
+  .landing-logo{width:min(420px,84vw);max-height:180px;object-fit:contain;margin:0 auto 18px;display:block}
+  .landing-inner p{color:var(--dim);margin:0 auto 24px;max-width:360px}
+  .landing-actions{display:grid;gap:10px}
+  .landing-actions button{min-height:52px;font-size:16px}
+  .app-page{display:none}
+  .app-page.on{display:block}
+  .app-page-header{display:flex;align-items:center;justify-content:space-between;margin:18px 0 12px}
+  .app-page-header h1{font-size:24px;margin:0}
+  .app-page-header button{background:transparent}
+  .auth-tabs{display:grid;grid-template-columns:1fr 1fr;margin-bottom:12px}
+  .auth-tabs button{background:#202020;color:var(--dim)}
+  .auth-tabs button.active{background:var(--ink);color:#000}
+  .auth-page input{margin-bottom:10px}
+  .auth-page button.full{width:100%;margin-top:6px}
+  .history-list{display:grid;gap:10px}
+  .history-card{background:var(--panel);border:1px solid var(--line-soft);padding:14px}
+  .history-card h2{margin:0 0 4px;font-size:16px}
+  .history-card p{margin:4px 0;color:var(--dim);font-size:13px}
+  .history-actions{display:flex;gap:8px;margin-top:12px}
+  .history-actions button{flex:1}
   button,input,select,textarea{font:inherit;color:inherit}
   button{min-height:44px;cursor:pointer;background:#111;padding:8px 14px;font-weight:500}
   button:active{transform:translateY(1px)}
@@ -347,45 +388,78 @@
 </style>
 </head>
 <body>
+<div class="landing" id="landing" hidden>
+  <div class="landing-inner">
+    <img class="landing-logo" src="dealth-logo.svg" alt="DEALTH" />
+    <p>ポーカートーナメント運営を、ひとつの画面で。</p>
+    <div class="landing-actions">
+      <button class="primary" id="landing-login">ログイン・会員登録</button>
+      <button id="landing-guest">登録せずに始める</button>
+    </div>
+  </div>
+</div>
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<aside class="drawer" id="drawer" aria-label="メニュー" aria-hidden="true">
+  <div class="drawer-header">
+    <strong>DEALTH</strong>
+    <button class="drawer-close" id="drawer-close" aria-label="メニューを閉じる">×</button>
+  </div>
+  <nav class="drawer-nav">
+    <button id="menu-home">ホーム</button>
+    <button id="menu-auth">ログイン・新規登録</button>
+    <button id="menu-history">過去の大会</button>
+    <button id="menu-save">この大会を保存して新しい部屋を開く</button>
+  </nav>
+  <div class="drawer-account" id="drawer-guest">
+    <p>ログイン・会員登録すると、大会を保存して複数のデバイスからアクセスできます。</p>
+    <button class="primary" id="drawer-login">ログイン・会員登録</button>
+  </div>
+  <div class="drawer-account" id="drawer-user" hidden>
+    <p class="drawer-user-email" id="drawer-user-email">—</p>
+    <button id="drawer-account-sync" class="ghost">クラウドへ保存</button>
+    <button id="drawer-logout" class="danger" style="margin-top:8px">ログアウト</button>
+    <button id="drawer-delete" class="ghost" style="margin-top:8px">アカウントを削除</button>
+  </div>
+</aside>
 <div class="wrap">
   <header class="brand-header">
-    <a class="brand-link" href="./" aria-label="DEALTH トップへ">
+    <button class="menu-button" id="menu-open" aria-label="メニューを開く"><span></span><span></span><span></span></button>
+    <a class="brand-link" href="./" aria-label="DEALTH ホームへ">
       <img src="dealth-logo.svg" alt="" />
-      <span class="brand-word">DEALTH</span>
     </a>
     <span class="cloud-status" id="cloud-status" title="クラウド保存状態"><i></i><span>ローカル</span></span>
   </header>
-  <details class="account-panel" id="account-panel">
-    <summary><span id="account-summary">ログイン / アカウント</span><span aria-hidden="true">＋</span></summary>
-    <div class="account-panel-body">
-      <div id="account-auth-view">
-        <div class="account-tabs">
-          <button type="button" class="active" id="auth-login-tab">ログイン</button>
-          <button type="button" id="auth-signup-tab">新規登録</button>
-        </div>
-        <button type="button" class="primary" id="auth-google" style="width:100%;margin-bottom:8px">Googleで続ける</button>
-        <label for="auth-email">メールアドレス</label>
-        <input id="auth-email" type="email" autocomplete="email" />
-        <label for="auth-password">パスワード</label>
-        <input id="auth-password" type="password" autocomplete="current-password" />
-        <button type="button" class="primary" id="auth-submit" style="width:100%">ログイン</button>
-        <button type="button" class="ghost" id="auth-reset" style="width:100%;margin-top:6px">パスワードをリセット</button>
+  <section class="app-page auth-page" id="page-auth">
+    <div class="app-page-header"><h1>ログイン・新規登録</h1><button id="auth-back">閉じる</button></div>
+    <div class="box">
+      <div class="auth-tabs">
+        <button type="button" class="active" id="auth-login-tab">ログイン</button>
+        <button type="button" id="auth-signup-tab">新規登録</button>
       </div>
-      <div id="account-user-view" hidden>
-        <div class="account-status" id="account-email">—</div>
-        <div class="account-status" id="migration-status">ローカル保存を使用中</div>
-        <button type="button" id="account-sync" class="primary" style="width:100%;margin-bottom:6px">クラウドへ保存</button>
-        <button type="button" id="account-logout" class="ghost" style="width:100%;margin-bottom:6px">ログアウト</button>
-        <button type="button" id="account-delete" class="danger" style="width:100%">アカウントを削除</button>
-      </div>
-      <div id="account-conflict" hidden>
-        <div class="account-status" id="conflict-message">クラウドとローカルに異なる大会データがあります。</div>
-        <button type="button" id="conflict-local" class="primary" style="width:100%;margin-bottom:6px">ローカルをクラウドへ保存</button>
-        <button type="button" id="conflict-cloud" class="ghost" style="width:100%;margin-bottom:6px">クラウドデータを使用</button>
-        <button type="button" id="conflict-cancel" class="ghost" style="width:100%">キャンセル</button>
-      </div>
+      <button type="button" class="primary full" id="auth-google">Googleで続ける</button>
+      <label for="auth-email">メールアドレス</label>
+      <input id="auth-email" type="email" autocomplete="email" />
+      <label for="auth-password">パスワード</label>
+      <input id="auth-password" type="password" autocomplete="current-password" />
+      <button type="button" class="primary full" id="auth-submit">ログイン</button>
+      <button type="button" class="ghost full" id="auth-reset">パスワードをリセット</button>
+      <p class="account-status" id="migration-status">ローカル保存を使用中</p>
     </div>
-  </details>
+  </section>
+  <section class="app-page" id="page-save">
+    <div class="app-page-header"><h1>大会を保存</h1><button id="save-back">キャンセル</button></div>
+    <div class="box">
+      <label for="save-name">保存名</label>
+      <input id="save-name" type="text" maxlength="80" autocomplete="off" />
+      <p class="hint">現在の大会の参加者、席、ストラクチャー、賞金、順位、タイマー状態を保存します。</p>
+      <div class="row mt"><button class="primary" id="save-confirm">保存</button><button id="save-cancel">キャンセル</button></div>
+    </div>
+  </section>
+  <section class="app-page" id="page-history">
+    <div class="app-page-header"><h1>過去の大会</h1><button id="history-back">閉じる</button></div>
+    <div class="history-list" id="history-list"></div>
+  </section>
+  <div id="home-view">
 
   <!-- 状況が一目で分かるステータス帯 -->
   <div class="stats" aria-label="大会の状況">
@@ -548,7 +622,7 @@
             <button class="primary" id="child-copy-url">URLをコピー</button>
             <button id="child-open">子タイマーを開く</button>
           </div>
-          <button class="danger mt" id="child-new-room">新しく部屋を作る（参加者・席・結果をリセット）</button>
+          <button class="danger mt" id="child-new-room">新しく部屋を作る（現在の大会を保存してから開始）</button>
           <p class="warn" id="child-share-warning" hidden></p>
         </div>
       </div>
@@ -697,6 +771,7 @@
     </div>
   </section>
 
+  </div>
 </div>
 
 <div class="viewer-app" id="viewer-app" hidden>
@@ -966,6 +1041,9 @@ function save(){
 }
 
 var CLOUD_TABLE="dealth_tournaments";
+var HISTORY_TABLE="dealth_tournament_history";
+var HISTORY_KEY="dealth-tournament-history-v1";
+var LANDING_KEY="dealth-landing-seen-v1";
 var MIGRATION_KEY="dealth-cloud-migration-v1";
 var cloudClient=null;
 var cloudUser=null;
@@ -1066,49 +1144,273 @@ function scheduleCloudSave(){
   clearTimeout(cloudSaveTimer);
   cloudSaveTimer=setTimeout(function(){saveCloudNow(false);},900);
 }
+
+function localTournamentHistory(){
+  try{
+    var value=JSON.parse(localStorage.getItem(HISTORY_KEY)||"[]");
+    return Array.isArray(value)?value:[];
+  }catch(e){return [];}
+}
+function persistLocalTournamentHistory(list){
+  try{
+    localStorage.setItem(HISTORY_KEY,JSON.stringify(list));
+    return true;
+  }catch(e){return false;}
+}
+function savedTournamentName(){
+  var structureName="";
+  var applied=state.timer.appliedStructureId?savedById(state.timer.appliedStructureId):null;
+  structureName=(applied&&applied.name)||state.timer.appliedStructureName||state.timer.name||"";
+  return (String(state.tournamentName||"").trim()||
+    String(structureName||"").trim()||
+    "無題の大会");
+}
+function addLocalHistory(name){
+  var list=localTournamentHistory();
+  var record={
+    id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),
+    name:String(name||"").trim()||savedTournamentName(),
+    saved_at:new Date().toISOString(),
+    tournament_name:state.tournamentName||"",
+    structure_name:(function(){
+      var applied=state.timer.appliedStructureId?savedById(state.timer.appliedStructureId):null;
+      return (applied&&applied.name)||state.timer.appliedStructureName||state.timer.name||"";
+    })(),
+    state:JSON.parse(JSON.stringify(state)),
+    source:"local"
+  };
+  list.unshift(record);
+  if(!persistLocalTournamentHistory(list))throw new Error("local-storage-failed");
+  return record;
+}
+async function addHistoryRecord(name){
+  var localRecord=addLocalHistory(name);
+  if(!cloudClient||!cloudUser)return localRecord;
+  try{
+    var result=await cloudClient.from(HISTORY_TABLE).insert({
+      user_id:cloudUser.id,
+      name:localRecord.name,
+      tournament_name:localRecord.tournament_name,
+      structure_name:localRecord.structure_name,
+      state:localRecord.state,
+      saved_at:localRecord.saved_at
+    }).select("id,name,saved_at,tournament_name,structure_name,state").single();
+    if(result.error)throw result.error;
+    result.data.source="cloud";
+    var list=localTournamentHistory();
+    var index=list.findIndex(function(r){return r.id===localRecord.id;});
+    if(index>=0){
+      list[index]=Object.assign({},result.data,{source:"cloud"});
+      persistLocalTournamentHistory(list);
+    }
+    return Object.assign({},result.data,{source:"cloud"});
+  }catch(e){
+    throw new Error("クラウド大会保存に失敗しました。ローカル保存は維持されています");
+  }
+}
+
+async function tournamentHistory(){
+  var local=localTournamentHistory();
+  if(!cloudClient||!cloudUser)return local;
+  try{
+    var result=await cloudClient.from(HISTORY_TABLE)
+      .select("id,name,saved_at,tournament_name,structure_name,state")
+      .eq("user_id",cloudUser.id)
+      .order("saved_at",{ascending:false});
+    if(result.error)throw result.error;
+    var cloud=(result.data||[]).map(function(r){r.source="cloud";return r;});
+    var seen={},merged=[];
+    cloud.concat(local).forEach(function(r){
+      var key=r.source==="cloud"?"cloud:"+r.id:"local:"+r.id;
+      if(!seen[key]){seen[key]=true;merged.push(r);}
+    });
+    return merged;
+  }catch(e){
+    toast("クラウド履歴を取得できません。ローカル履歴を表示します");
+    return local;
+  }
+}
+
+function formatSavedAt(value){
+  if(!value)return "";
+  var date=new Date(value);
+  if(isNaN(date.getTime()))return "";
+  return date.toLocaleString("ja-JP",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
+}
+async function renderTournamentHistory(){
+  var list=$("history-list");
+  if(!list)return;
+  list.innerHTML='<div class="empty">読み込み中です…</div>';
+  var records=await tournamentHistory();
+  if(!records.length){
+    list.innerHTML='<div class="empty">保存済み大会はありません</div>';
+    return;
+  }
+  list.innerHTML=records.map(function(r){
+    var safeName=esc(r.name||"無題の大会");
+    var tournament=esc(r.tournament_name||"大会名なし");
+    var structure=esc(r.structure_name||"ストラクチャー名なし");
+    var date=esc(formatSavedAt(r.saved_at));
+    return '<article class="history-card">'+
+      '<h2>'+safeName+'</h2>'+
+      '<p>'+date+'</p>'+
+      '<p>'+tournament+' / '+structure+'</p>'+
+      '<div class="history-actions">'+
+      '<button class="primary" data-load-tournament="'+esc(r.id)+'">読み込む</button>'+
+      '<button class="ghost" data-delete-tournament="'+esc(r.id)+'">削除</button>'+
+      '</div></article>';
+  }).join("");
+  list.querySelectorAll("[data-load-tournament]").forEach(function(btn){
+    btn.addEventListener("click",function(){loadTournamentRecord(records.filter(function(r){
+      return r.id===btn.getAttribute("data-load-tournament");
+    })[0]);});
+  });
+  list.querySelectorAll("[data-delete-tournament]").forEach(function(btn){
+    btn.addEventListener("click",function(){deleteTournamentRecord(records.filter(function(r){
+      return r.id===btn.getAttribute("data-delete-tournament");
+    })[0]);});
+  });
+}
+function loadTournamentRecord(record){
+  if(!record||!record.state)return;
+  if(!confirm("現在の大会データは上書きされる可能性があります。選択した大会を読み込みますか？"))return;
+  try{
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(record.state));
+    state=load();
+    nextId=1;
+    state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
+    editingId=null;
+    save();
+    renderAll();
+    showAppView("home");
+    toast("大会データを読み込みました");
+  }catch(e){toast("大会データの読み込みに失敗しました");}
+}
+async function deleteTournamentRecord(record){
+  if(!record)return;
+  if(!confirm("「"+(record.name||"無題の大会")+"」を削除しますか？"))return;
+  var list=localTournamentHistory();
+  var next=list.filter(function(r){return r.id!==record.id;});
+  persistLocalTournamentHistory(next);
+  if(record.source==="cloud"&&cloudClient&&cloudUser){
+    try{
+      var result=await cloudClient.from(HISTORY_TABLE).delete().eq("id",record.id).eq("user_id",cloudUser.id);
+      if(result.error)throw result.error;
+    }catch(e){toast("クラウド履歴の削除に失敗しました");}
+  }
+  renderTournamentHistory();
+  toast("大会履歴を削除しました");
+}
+
+var previousAppView="home";
+function closeDrawer(){
+  $("drawer").classList.remove("open");
+  $("drawer-backdrop").classList.remove("open");
+  $("drawer").setAttribute("aria-hidden","true");
+}
+function openDrawer(){
+  $("drawer").classList.add("open");
+  $("drawer-backdrop").classList.add("open");
+  $("drawer").setAttribute("aria-hidden","false");
+}
+function showAppView(view,remember){
+  if(IS_CHILD)return;
+  if(remember!==false&&view!=="home")previousAppView=view;
+  ["page-auth","page-save","page-history","home-view"].forEach(function(id){
+    var el=$(id);
+    if(el)el.hidden=false;
+  });
+  $("landing").hidden=true;
+  $("page-auth").classList.toggle("on",view==="auth");
+  $("page-save").classList.toggle("on",view==="save");
+  $("page-history").classList.toggle("on",view==="history");
+  $("home-view").style.display=view==="home"?"block":"none";
+  closeDrawer();
+  if(view==="history")renderTournamentHistory();
+  if(view==="save"){
+    $("save-name").value=savedTournamentName();
+  }
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function openSaveForNewRoom(){
+  showAppView("save");
+}
+async function saveCurrentAndOpenNewRoom(){
+  var name=$("save-name").value.trim();
+  if(!name){toast("保存名を入力してください");$("save-name").focus();return;}
+  $("save-confirm").disabled=true;
+  try{
+    await addHistoryRecord(name);
+  }catch(e){
+    $("save-confirm").disabled=false;
+    toast(e.message||"大会の保存に失敗しました");
+    return;
+  }
+  $("save-confirm").disabled=false;
+  resetTournamentForNewRoom();
+  showAppView("home");
+  toast("大会を保存し、新しい部屋を開きました");
+}
+
+function resetTournamentForNewRoom(){
+  var name=activeTournamentName();
+  state.tournamentName=name;
+  state.players=[];
+  state.nextNo=1;
+  state.tables=[];
+  state.noMoreEntry=null;
+  state.finishOrder=[];
+  state.timer.addons=0;
+  state.timer.lv=0;
+  state.timer.running=false;
+  state.timer.endsAt=null;
+  state.timer.remainMs=null;
+  state.payout.pool=0;
+  state.payout.paidManual=false;
+  state.payout.percentsManual=false;
+  editingId=null;
+  closeNewTablePanel();
+  syncAutoCounts();
+  childSync={room:tournamentRoomCode(name),tournamentName:name,privJwk:null,pubParam:null};
+  childPrivateKey=null;
+  persistChildSync();
+  save();
+  setupChildKeys().then(function(){
+    persistChildSync();
+    renderChildShare();
+    publishChildNow();
+  });
+  renderAll();
+}
 async function handleLoginState(){
   var result=await cloudClient.auth.getSession();
   var session=result.data&&result.data.session;
   if(session&&session.user){
     cloudUser=session.user;
-    $("account-auth-view").hidden=true;
-    $("account-user-view").hidden=false;
-    $("account-email").textContent=session.user.email||session.user.id;
-    $("account-summary").textContent="アカウント";
+    $("drawer-guest").hidden=true;
+    $("drawer-user").hidden=false;
+    $("drawer-user-email").textContent=session.user.email||session.user.id;
     setCloudStatus("", "クラウド確認中");
     try{
       var row=await fetchCloudRow();
       var localRaw=currentLocalState();
-      var migration;
-      try{migration=localStorage.getItem(MIGRATION_KEY);}catch(e){migration=null;}
       if(row){
         if(localRaw && canonicalState(localRaw)!==canonicalState(row.state)){
-          cloudConflictRow=row;
-          $("account-conflict").hidden=false;
-          $("conflict-message").textContent="クラウドとローカルに異なる大会データがあります。どちらを使用するか選択してください。";
-          setCloudStatus("saving","競合を確認");
-          setMigrationStatus("クラウド・ローカル競合");
-          var panel=$("account-panel");
-          if(panel)panel.open=true;
+          var useCloud=confirm("クラウドとブラウザに異なる大会データがあります。クラウドデータを読み込みますか？「キャンセル」でローカルをクラウドへ保存します。");
+          if(useCloud)await useCloudRow(row);
+          else await saveCloudNow(true);
         }else if(localRaw){
           await useCloudRow(row);
         }else{
           await useCloudRow(row);
         }
       }else if(localRaw){
-        cloudConflictRow={needsMigration:true};
-        $("account-conflict").hidden=false;
-        $("conflict-message").textContent="ブラウザに保存された大会データがあります。クラウドへ移行しますか？";
-        $("conflict-local").textContent="ローカルデータをクラウドへ移行";
-        $("conflict-cloud").textContent="移行せずローカルを使用";
-        $("conflict-cloud").onclick=function(){
-          cloudConflictRow=null;
-          $("account-conflict").hidden=true;
+        if(confirm("ブラウザに保存された大会データがあります。クラウドへ移行しますか？")){
+          await saveCloudNow(true);
+        }else{
           setMigrationStatus("ローカル保存を使用中");
           setCloudStatus("", "ローカル");
-        };
-        var panel=$("account-panel");
-        if(panel)panel.open=true;
+        }
       }else{
         setMigrationStatus("クラウドに大会データを保存できます");
         setCloudStatus("saved","クラウド準備完了");
@@ -1120,10 +1422,8 @@ async function handleLoginState(){
     }
   }else{
     cloudUser=null;
-    $("account-auth-view").hidden=false;
-    $("account-user-view").hidden=true;
-    $("account-conflict").hidden=true;
-    $("account-summary").textContent="ログイン / アカウント";
+    $("drawer-guest").hidden=false;
+    $("drawer-user").hidden=true;
     setCloudStatus("", "ローカル");
   }
 }
@@ -1152,10 +1452,10 @@ function setAuthMode(mode){
   $("auth-password").autocomplete=mode==="login"?"current-password":"new-password";
 }
 function bindAccountUI(){
-  $("auth-login-tab").addEventListener("click",function(){setAuthMode("login");});
-  $("auth-signup-tab").addEventListener("click",function(){setAuthMode("signup");});
-  $("auth-submit").addEventListener("click",authSubmit);
-  $("auth-google").addEventListener("click",async function(){
+  if($("auth-login-tab"))$("auth-login-tab").addEventListener("click",function(){setAuthMode("login");});
+  if($("auth-signup-tab"))$("auth-signup-tab").addEventListener("click",function(){setAuthMode("signup");});
+  if($("auth-submit"))$("auth-submit").addEventListener("click",authSubmit);
+  if($("auth-google"))$("auth-google").addEventListener("click",async function(){
     if(!cloudClient){toast("Supabaseが設定されていません");return;}
     var result=await cloudClient.auth.signInWithOAuth({
       provider:"google",
@@ -1163,7 +1463,7 @@ function bindAccountUI(){
     });
     if(result.error)toast(result.error.message||"Googleログインに失敗しました");
   });
-  $("auth-reset").addEventListener("click",async function(){
+  if($("auth-reset"))$("auth-reset").addEventListener("click",async function(){
     if(!cloudClient){toast("Supabaseが設定されていません");return;}
     var email=$("auth-email").value.trim();
     if(!email){toast("リセットするメールアドレスを入力してください");return;}
@@ -1173,24 +1473,11 @@ function bindAccountUI(){
     if(result.error)toast(result.error.message||"リセットメールを送信できませんでした");
     else toast("パスワードリセットメールを送信しました");
   });
-  $("account-logout").addEventListener("click",async function(){
+  if($("drawer-logout"))$("drawer-logout").addEventListener("click",async function(){
     if(cloudClient)await cloudClient.auth.signOut();
   });
-  $("account-sync").addEventListener("click",function(){saveCloudNow(true);});
-  $("conflict-local").addEventListener("click",async function(){
-    cloudConflictRow=null;
-    $("account-conflict").hidden=true;
-    await saveCloudNow(true);
-  });
-  $("conflict-cloud").addEventListener("click",async function(){
-    if(cloudConflictRow&&cloudConflictRow.state)await useCloudRow(cloudConflictRow);
-  });
-  $("conflict-cancel").addEventListener("click",function(){
-    cloudConflictRow=null;
-    $("account-conflict").hidden=true;
-    setMigrationStatus("ローカル保存を維持");
-  });
-  $("account-delete").addEventListener("click",async function(){
+  if($("drawer-account-sync"))$("drawer-account-sync").addEventListener("click",function(){saveCloudNow(true);});
+  if($("drawer-delete"))$("drawer-delete").addEventListener("click",async function(){
     if(!cloudClient||!cloudUser)return;
     if(!window.confirm("アカウントとクラウド大会データを削除します。元に戻せません。削除しますか？"))return;
     try{
@@ -1213,6 +1500,38 @@ async function initAccount(){
   }
   cloudClient.auth.onAuthStateChange(function(){handleLoginState();});
   await handleLoginState();
+}
+
+function markLandingSeen(){
+  try{localStorage.setItem(LANDING_KEY,"1");}catch(e){}
+}
+function bindAppNavigation(){
+  $("menu-open").addEventListener("click",openDrawer);
+  $("drawer-close").addEventListener("click",closeDrawer);
+  $("drawer-backdrop").addEventListener("click",closeDrawer);
+  $("menu-home").addEventListener("click",function(){showAppView("home");});
+  $("menu-auth").addEventListener("click",function(){showAppView("auth");});
+  $("drawer-login").addEventListener("click",function(){showAppView("auth");});
+  $("menu-history").addEventListener("click",function(){showAppView("history");});
+  $("menu-save").addEventListener("click",openSaveForNewRoom);
+  $("landing-login").addEventListener("click",function(){markLandingSeen();showAppView("auth");});
+  $("landing-guest").addEventListener("click",function(){markLandingSeen();showAppView("home");});
+  $("auth-back").addEventListener("click",function(){showAppView("home");});
+  $("history-back").addEventListener("click",function(){showAppView("home");});
+  $("save-back").addEventListener("click",function(){showAppView(previousAppView==="save"?"home":previousAppView);});
+  $("save-cancel").addEventListener("click",function(){showAppView(previousAppView==="save"?"home":previousAppView);});
+  $("save-confirm").addEventListener("click",saveCurrentAndOpenNewRoom);
+  var brand=document.querySelector(".brand-link");
+  if(brand)brand.addEventListener("click",function(e){e.preventDefault();showAppView("home");});
+  $("drawer-account-sync").addEventListener("click",function(){saveCloudNow(true);});
+}
+function initAppNavigation(){
+  bindAppNavigation();
+  var seen=false;
+  try{seen=localStorage.getItem(LANDING_KEY)==="1";}catch(e){}
+  if(IS_CHILD)return;
+  if(!seen)$("landing").hidden=false;
+  else showAppView("home");
 }
 
 var nextId = 1;
@@ -3585,51 +3904,7 @@ if(IS_CHILD){
 }else{
   initParentSync();
   $("child-new-room").addEventListener("click",function(){
-    var name=activeTournamentName();
-    if(this.dataset.armed !== "1"){
-      this.dataset.armed="1";
-      this.textContent="もう一度押すと部屋を作り直す";
-      this.classList.add("danger");
-      var btn=this;
-      setTimeout(function(){
-        if(btn.dataset.armed==="1"){
-          btn.dataset.armed="";
-          btn.textContent="新しく部屋を作る（参加者・席・結果をリセット）";
-        }
-      },4000);
-      return;
-    }
-    this.dataset.armed="";
-    this.textContent="新しく部屋を作る（参加者・席・結果をリセット）";
-    state.tournamentName=name;
-    state.players=[];
-    state.nextNo=1;
-    state.tables=[];
-    state.noMoreEntry=null;
-    state.finishOrder=[];
-    state.timer.addons=0;
-    state.timer.lv=0;
-    state.timer.running=false;
-    state.timer.endsAt=null;
-    state.timer.remainMs=null;
-    state.timer.addons=0;
-    state.payout.pool=0;
-    state.payout.paidManual=false;
-    state.payout.percentsManual=false;
-    editingId=null;
-    closeNewTablePanel();
-    syncAutoCounts();
-    childSync={room:tournamentRoomCode(name),tournamentName:name,privJwk:null,pubParam:null};
-    childPrivateKey=null;
-    persistChildSync();
-    save();
-    setupChildKeys().then(function(){
-      persistChildSync();
-      renderChildShare();
-      publishChildNow();
-    });
-    renderAll();
-    toast("「"+name+"」の新しい部屋を作り、参加者・席・結果をリセットしました");
+    openSaveForNewRoom();
   });
   $("child-copy-url").addEventListener("click",function(){
     var url=childViewerURL();
@@ -3644,7 +3919,10 @@ if(IS_CHILD){
     window.open(url,"_blank","noopener");
   });
 }
-if(!IS_CHILD)initAccount();
+if(!IS_CHILD){
+  initAppNavigation();
+  initAccount();
+}
 </script>
 </body>
 </html>
