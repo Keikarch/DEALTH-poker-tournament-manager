@@ -2,7 +2,7 @@
 
 ポーカー大会の運営に必要な参加者、席、タイマー、ストラクチャー、ペイアウト、順位をまとめて扱える静的Webアプリです。
 
-**公開ページ:** https://keikarch.github.io/poker-tournament-manager/
+**公開ページ:** poker.mokusei.date
 
 このリポジトリは既存の「Poker Timer」とは別のアプリです。
 
