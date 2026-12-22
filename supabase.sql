@@ -45,6 +45,11 @@ create table if not exists public.dealth_tournament_history (
 create index if not exists dealth_tournament_history_user_saved_idx
 on public.dealth_tournament_history (user_id, saved_at desc);
 
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.dealth_tournaments, public.dealth_tournament_history
+  TO authenticated;
+
 alter table public.dealth_tournament_history enable row level security;
 
 drop policy if exists "Users read their history" on public.dealth_tournament_history;

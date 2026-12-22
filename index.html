@@ -65,6 +65,8 @@
   .cloud-status.saved i{background:#69c18a}
   .cloud-status.saving i{background:#e6b84a}
   .cloud-status.failed i{background:var(--warn)}
+  .cloud-error-detail{margin:0 0 12px;padding:8px 10px;border:1px solid var(--warn);background:rgba(255,80,80,.08);color:var(--warn);font-size:12px;line-height:1.45;overflow-wrap:anywhere;word-break:break-word}
+  .cloud-error-detail[hidden]{display:none}
   .brand-header{height:64px;justify-content:flex-start}
   .brand-header .brand-link{flex:1}
   .brand-header .brand-link img{width:220px;height:58px;object-fit:contain;object-position:left center}
@@ -429,6 +431,7 @@
     </a>
     <span class="cloud-status" id="cloud-status" title="クラウド保存状態"><i></i><span>ローカル</span></span>
   </header>
+  <p class="cloud-error-detail" id="cloud-error-detail" role="alert" hidden></p>
   <section class="app-page auth-page" id="page-auth">
     <div class="app-page-header"><h1>ログイン・新規登録</h1><button id="auth-back">閉じる</button></div>
     <div class="box">
@@ -1059,11 +1062,53 @@ function dealthCloudConfigured(){
   var config=dealthConfig();
   return !!(config.url && config.anonKey && window.supabase);
 }
-function setCloudStatus(mode,text){
+function setCloudStatus(mode,text,detail){
   var box=$("cloud-status");
-  if(!box)return;
-  box.className="cloud-status"+(mode?" "+mode:"");
-  box.querySelector("span").textContent=text;
+  if(box){
+    box.className="cloud-status"+(mode?" "+mode:"");
+    box.querySelector("span").textContent=text;
+    box.title=detail||text;
+    box.setAttribute("aria-label",detail?text+": "+detail:text);
+  }
+  var detailBox=$("cloud-error-detail");
+  if(detailBox){
+    if(mode==="failed"&&detail){
+      var visibleDetail=detail.length>420?detail.slice(0,417)+"...":detail;
+      detailBox.textContent=visibleDetail;
+      detailBox.hidden=false;
+    }else{
+      detailBox.textContent="";
+      detailBox.hidden=true;
+    }
+  }
+}
+function cloudErrorFields(error){
+  var source=error&&typeof error==="object"?error:{message:String(error||"Unknown error")};
+  var fields={};
+  ["code","message","details","hint"].forEach(function(key){
+    if(typeof source[key]!=="string"||!source[key].trim())return;
+    fields[key]=source[key]
+      .replace(/authorization\s*[:=]\s*bearer\s+[^\s,;]+/ig,"Authorization: Bearer [redacted]")
+      .replace(/\b(?:sb_(?:publishable|secret)_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/g,"[redacted]")
+      .slice(0,300);
+  });
+  return fields;
+}
+function cloudErrorDescription(fields){
+  return ["code","message","details","hint"].filter(function(key){
+    return !!fields[key];
+  }).map(function(key){
+    return key+": "+fields[key];
+  }).join(" / ");
+}
+function reportCloudError(context,error,statusText){
+  var fields=cloudErrorFields(error);
+  var description=cloudErrorDescription(fields)||"Unknown error";
+  console.error("[DEALTH Supabase] "+context,fields);
+  var code=fields.code?" ("+fields.code+")":"";
+  setCloudStatus("failed",statusText+code,statusText+": "+description);
+  setMigrationStatus(statusText+" / ローカル保存中: "+description.slice(0,180));
+  return description;
 }
 function setMigrationStatus(text){
   var el=$("migration-status");
@@ -1130,9 +1175,8 @@ async function saveCloudNow(showComplete){
     if(showComplete)toast("クラウドへ保存しました");
     return true;
   }catch(e){
-    setCloudStatus("failed","クラウド保存失敗");
+    reportCloudError("tournament save",e,"クラウド保存失敗");
     toast("クラウド保存に失敗しました。ローカル保存は維持されています");
-    setMigrationStatus("クラウド保存失敗 / ローカル保存中");
     return false;
   }finally{
     cloudSaveInFlight=false;
@@ -1383,7 +1427,17 @@ function resetTournamentForNewRoom(){
   renderAll();
 }
 async function handleLoginState(){
-  var result=await cloudClient.auth.getSession();
+  var result;
+  try{
+    result=await cloudClient.auth.getSession();
+    if(result.error)throw result.error;
+  }catch(e){
+    cloudUser=null;
+    $("drawer-guest").hidden=false;
+    $("drawer-user").hidden=true;
+    reportCloudError("auth session check",e,"クラウド認証確認失敗");
+    return;
+  }
   var session=result.data&&result.data.session;
   if(session&&session.user){
     cloudUser=session.user;
@@ -1416,8 +1470,7 @@ async function handleLoginState(){
         setCloudStatus("saved","クラウド準備完了");
       }
     }catch(e){
-      setCloudStatus("failed","クラウド読込失敗");
-      setMigrationStatus("クラウド読込失敗 / ローカル保存中");
+      reportCloudError("tournament load",e,"クラウド読込失敗");
       toast("クラウドデータの読み込みに失敗しました");
     }
   }else{

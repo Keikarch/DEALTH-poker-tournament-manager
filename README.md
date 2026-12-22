@@ -69,7 +69,7 @@ python -m http.server 8080
 ## DEALTHクラウド設定
 
 1. Supabaseで新しいプロジェクトを作成します。
-2. SQL Editorで `supabase.sql` を実行し、`dealth_tournaments` とRLSポリシーを作成します。
+2. SQL Editorで `supabase.sql` を実行し、`dealth_tournaments` と履歴テーブルおよびRLSポリシーを作成します。既存プロジェクトへの更新時も再実行してください。`authenticated` だけに必要なテーブル権限を付与し、RLSでユーザーごとのアクセスを制限します。
 3. Authentication → ProvidersでGoogleを有効にし、リダイレクトURLに以下を登録します。
 
 ```text
