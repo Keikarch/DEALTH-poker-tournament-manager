@@ -1,10 +1,10 @@
-# Poker Tournament Manager
+# DEALTH - ポーカートーナメント運営
 
 ポーカー大会の運営に必要な参加者、席、タイマー、ストラクチャー、ペイアウト、順位をまとめて扱える静的Webアプリです。
 
 **公開ページ:** https://poker.mokusei.date/
 
-このリポジトリは既存の「Poker Timer」とは別のアプリです。
+このリポジトリは既存のポーカータイマーとは別の大会運営アプリです。
 
 ## 主な機能
 
@@ -32,7 +32,7 @@
 親画面の大会名から大会ごとの専用ルームURLを生成します。
 
 ```text
-https://keikarch.github.io/poker-tournament-manager/?room=<大会名-ルームID>&pk=<公開鍵>
+https://poker.mokusei.date/?room=<大会名-ルームID>&pk=<公開鍵>
 ```
 
 子画面では登録済みの名前を入力すると、その参加者の席と順位を確認できます。親画面の操作はntfy.sh経由で子画面へ同期されます。
@@ -61,3 +61,29 @@ python -m http.server 8080
 ## GitHub Pages
 
 リポジトリの「Settings → Pages」で Source を `Deploy from a branch` にし、Branch を `main` / `/ (root)` に設定します。
+
+## DEALTHクラウド設定
+
+1. Supabaseで新しいプロジェクトを作成します。
+2. SQL Editorで `supabase.sql` を実行し、`dealth_tournaments` とRLSポリシーを作成します。
+3. Authentication → ProvidersでGoogleを有効にし、リダイレクトURLに以下を登録します。
+
+```text
+https://poker.mokusei.date/
+http://localhost:8080/
+```
+
+4. SupabaseのProject Settingsから公開用URLとpublishable/anon keyを取得し、`supabase-config.js` に設定します。
+5. Account deletion用Edge Functionをデプロイします。
+
+```bash
+supabase functions deploy delete-account
+```
+
+`service_role`キーはEdge Functionの環境シークレットとしてのみ設定し、フロントエンドには絶対に設定しません。
+
+```bash
+supabase secrets set SUPABASE_SERVICE_ROLE_KEY=<service_role_key>
+```
+
+クラウド設定前でも、ブラウザのlocalStorageを使った大会運営は利用できます。
