@@ -1,0 +1,7 @@
+project_id = "poker-tournament-manager"
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.publish-timer-snapshot]
+verify_jwt = false

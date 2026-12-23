@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
+<meta name="referrer" content="strict-origin" />
 <meta name="theme-color" content="#000000" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -81,6 +82,15 @@
   .drawer-close{width:44px;padding:0;background:transparent;font-size:24px}
   .drawer-nav{padding:10px}
   .drawer-nav button{width:100%;text-align:left;background:transparent;border-bottom:1px solid var(--line-soft)!important;min-height:52px}
+  .drawer-nav a{display:flex;align-items:center;width:100%;min-height:52px;padding:8px 14px;border-bottom:1px solid var(--line-soft)!important;color:var(--ink);text-decoration:none}
+  .legal-links{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;font-size:12px}
+  .legal-links a{display:inline-flex;align-items:center;min-height:44px;color:var(--dim);text-underline-offset:3px}
+  .legal-footer{margin-top:20px;padding:12px 0;border-top:1px solid var(--line-soft);color:var(--dim)}
+  .legal-footer p{margin:0 0 4px;font-size:11px}
+  .legal-note,.privacy-notice{color:var(--dim);font-size:12px}
+  .privacy-notice{padding:10px;border:1px solid var(--line-soft);line-height:1.6}
+  .privacy-notice a{color:var(--ink);text-underline-offset:3px}
+  .landing-legal{justify-content:center;margin-top:16px}
   .drawer-account{margin:10px;padding:12px;border:1px solid var(--line-soft);background:#171717}
   .drawer-account p{margin:0 0 10px;color:var(--dim);font-size:13px}
   .drawer-account button{width:100%}
@@ -398,6 +408,10 @@
       <button class="primary" id="landing-login">ログイン・会員登録</button>
       <button id="landing-guest">登録せずに始める</button>
     </div>
+    <nav class="legal-links landing-legal" aria-label="法的情報">
+      <a href="privacy.html">プライバシーポリシー</a>
+      <a href="terms.html">利用規約</a>
+    </nav>
   </div>
 </div>
 <div class="drawer-backdrop" id="drawer-backdrop"></div>
@@ -411,6 +425,8 @@
     <button id="menu-auth">ログイン・新規登録</button>
     <button id="menu-history">過去の大会</button>
     <button id="menu-save">この大会を保存して新しい部屋を開く</button>
+    <a href="privacy.html">プライバシーポリシー</a>
+    <a href="terms.html">利用規約</a>
   </nav>
   <div class="drawer-account" id="drawer-guest">
     <p>ログイン・会員登録すると、大会を保存して複数のデバイスからアクセスできます。</p>
@@ -447,6 +463,11 @@
       <button type="button" class="primary full" id="auth-submit">ログイン</button>
       <button type="button" class="ghost full" id="auth-reset">パスワードをリセット</button>
       <p class="account-status" id="migration-status">ローカル保存を使用中</p>
+      <p class="legal-note">新規登録・利用開始の前に、利用規約とプライバシーポリシーをご確認ください。サービスを利用開始した場合は利用規約が適用されます。</p>
+      <nav class="legal-links" aria-label="登録に関する文書">
+        <a href="terms.html">利用規約</a>
+        <a href="privacy.html">プライバシーポリシー</a>
+      </nav>
     </div>
   </section>
   <section class="app-page" id="page-save">
@@ -471,6 +492,7 @@
     <div class="stat"><b id="st-tables">0</b><span>テーブル</span></div>
     <div class="stat"><b id="st-empty-seats">0</b><span>空き席</span></div>
   </div>
+  <p class="privacy-notice">子タイマー同期のため、親画面を開くと大会スナップショットを圧縮・AES-GCM暗号化し、Supabaseの中継機能経由でntfy.shへ自動送信します（起動時・約10秒ごと・データ変更時）。共有URLの完全なURL（#以降の鍵を含む）を持つ人は復号できます。<a href="privacy.html">送信内容と公開範囲</a>をご確認ください。</p>
 
   <nav class="tabs" role="tablist" aria-label="運営メニュー">
     <button role="tab" data-tab="players" aria-controls="panel-players" aria-selected="true">参加者</button>
@@ -629,6 +651,7 @@
           <p class="warn" id="child-share-warning" hidden></p>
         </div>
       </div>
+      <p class="privacy-notice">親画面を開くと、大会名・参加者名・席・順位などを含むスナップショットを圧縮してAES-GCM暗号化し、Supabaseの中継機能経由でntfy.shへ自動送信します（起動時・約10秒ごと・データ変更時）。復号鍵は共有URLの#以降にあり、ntfy.shや中継機能には送信されませんが、完全な共有URLを持つ人はデータを復号できます。参加者への案内と共有範囲を確認してください。詳しくは<a href="privacy.html">プライバシーポリシー</a>をご確認ください。</p>
     </div>
   </section>
 
@@ -774,10 +797,18 @@
     </div>
   </section>
 
+  <footer class="legal-footer">
+    <p>DEALTHのご利用にあたって</p>
+    <nav class="legal-links" aria-label="法的情報">
+      <a href="privacy.html">プライバシーポリシー</a>
+      <a href="terms.html">利用規約</a>
+    </nav>
+  </footer>
   </div>
 </div>
 
 <div class="viewer-app" id="viewer-app" hidden>
+  <div class="viewer-card privacy-notice">この画面には、大会運営者が入力した大会名・参加者名・席・順位などが表示される場合があります。<a href="privacy.html">プライバシーポリシー</a>をご確認ください。</div>
   <div class="viewer-card" id="child-sync-status">
     親タイマーとの接続を確認しています…
   </div>
@@ -820,6 +851,12 @@
     <ol class="viewer-result" id="child-result"></ol>
     <button class="primary viewer-share" id="child-share-twitter">順位をXでシェア</button>
   </div>
+  <footer class="viewer-card">
+    <nav class="legal-links" aria-label="法的情報">
+      <a href="privacy.html">プライバシーポリシー</a>
+      <a href="terms.html">利用規約</a>
+    </nav>
+  </footer>
 </div>
 
 <div id="toast" role="status"></div>
@@ -1415,14 +1452,16 @@ function resetTournamentForNewRoom(){
   editingId=null;
   closeNewTablePanel();
   syncAutoCounts();
-  childSync={room:tournamentRoomCode(name),tournamentName:name,privJwk:null,pubParam:null};
+  childSync=createSecureSyncConfig(true,name);
   childPrivateKey=null;
-  persistChildSync();
+  syncEncryptionKey=null;
   save();
   setupChildKeys().then(function(){
-    persistChildSync();
     renderChildShare();
-    publishChildNow();
+    return publishChildNow();
+  }).catch(function(e){
+    childSyncError=e&&e.message?e.message:"安全な同期設定を作成できません";
+    renderChildShare();
   });
   renderAll();
 }
@@ -1505,6 +1544,7 @@ function setAuthMode(mode){
   $("auth-password").autocomplete=mode==="login"?"current-password":"new-password";
 }
 function bindAccountUI(){
+  var deleteInFlight=false;
   if($("auth-login-tab"))$("auth-login-tab").addEventListener("click",function(){setAuthMode("login");});
   if($("auth-signup-tab"))$("auth-signup-tab").addEventListener("click",function(){setAuthMode("signup");});
   if($("auth-submit"))$("auth-submit").addEventListener("click",authSubmit);
@@ -1531,15 +1571,34 @@ function bindAccountUI(){
   });
   if($("drawer-account-sync"))$("drawer-account-sync").addEventListener("click",function(){saveCloudNow(true);});
   if($("drawer-delete"))$("drawer-delete").addEventListener("click",async function(){
-    if(!cloudClient||!cloudUser)return;
+    var deleteButton=$("drawer-delete");
+    if(!cloudClient||!cloudUser||deleteInFlight)return;
     if(!window.confirm("アカウントとクラウド大会データを削除します。元に戻せません。削除しますか？"))return;
+    deleteInFlight=true;
+    deleteButton.disabled=true;
     try{
       var result=await cloudClient.functions.invoke("delete-account");
       if(result.error)throw result.error;
-      await cloudClient.auth.signOut();
-      toast("アカウントとクラウドデータを削除しました");
+      if(!result.data||result.data.deleted!==true)throw new Error("削除結果を確認できません");
     }catch(e){
-      toast("アカウント削除に失敗しました");
+      console.error("[DEALTH account deletion] Completion could not be confirmed",e);
+      toast("アカウント削除の完了を確認できませんでした。接続を確認して再試行してください。ログインできない場合はお問い合わせください。");
+      deleteInFlight=false;
+      deleteButton.disabled=false;
+      return;
+    }
+    try{
+      var signOutResult=await cloudClient.auth.signOut();
+      if(signOutResult.error){
+        console.error("[DEALTH account deletion] Account was deleted but sign-out failed",signOutResult.error);
+        toast("アカウントとクラウドデータは削除されました。ログアウト状態を確認してください。");
+      }else toast("アカウントとクラウドデータを削除しました");
+    }catch(e){
+      console.error("[DEALTH account deletion] Account was deleted but sign-out failed",e);
+      toast("アカウントとクラウドデータは削除されました。ログアウト状態を確認してください。");
+    }finally{
+      deleteInFlight=false;
+      deleteButton.disabled=false;
     }
   });
 }
@@ -3603,9 +3662,11 @@ setInterval(renderTimer, 250);
    ================================================================ */
 var roomParam = new URLSearchParams(location.search).get("room");
 var pkParam = new URLSearchParams(location.search).get("pk");
+var syncVersionParam = new URLSearchParams(location.search).get("sync");
 var IS_CHILD = !!roomParam;
 var childRoomCode = roomParam || "";
 var childPubKeyParam = pkParam || "";
+var childSecretParam = new URLSearchParams(location.hash.slice(1)).get("key") || "";
 var childState = null;
 var childSelectedId = null;
 
@@ -3621,54 +3682,103 @@ function b64urlDecode(str){
   for(var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
-var ROOM_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 function newRoomCode(){
-  var arr = new Uint32Array(12);
-  if(window.crypto && crypto.getRandomValues) crypto.getRandomValues(arr);
-  else for(var i=0;i<arr.length;i++) arr[i] = Math.floor(Math.random()*4294967296);
-  var out = "";
-  for(var i=0;i<arr.length;i++) out += ROOM_ALPHABET[arr[i]%ROOM_ALPHABET.length];
-  return out;
+  if(!(window.crypto&&crypto.getRandomValues))throw new Error("安全な乱数を利用できません");
+  var arr=crypto.getRandomValues(new Uint8Array(16));
+  return b64urlEncode(arr);
 }
-function tournamentRoomCode(name){
-  var slug=String(name||"").toLowerCase()
-    .normalize("NFKC")
-    .replace(/[^a-z0-9\u3000-\u30ff\u3040-\u309f\u4e00-\u9faf]+/g,"-")
-    .replace(/^-+|-+$/g,"")
-    .slice(0,36);
-  if(!slug) slug="poker-tournament";
-  return slug+"-"+newRoomCode().slice(0,6);
+function createSecureSyncConfig(needsReshare,tournamentName){
+  var config={
+    version:3,
+    room:"",
+    encryptionKey:"",
+    sequence:0,
+    tournamentName:tournamentName||"",
+    privJwk:null,
+    pubParam:null,
+    topicFingerprint:null,
+    needsReshare:!!needsReshare,
+    syncError:""
+  };
+  try{
+    if(!(window.crypto&&crypto.getRandomValues))throw new Error("安全な乱数を利用できません");
+    config.room=newRoomCode();
+    config.encryptionKey=b64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  }catch(e){config.syncError=e.message||"安全な同期設定を作成できません";}
+  return config;
+}
+function validSecureSyncConfig(config){
+  if(!config||config.version!==3||!Number.isSafeInteger(config.sequence)||config.sequence<0)return false;
+  try{
+    return isRoomCode(config.room) &&
+      b64urlDecode(config.encryptionKey).length===32 &&
+      ((!config.privJwk&&!config.pubParam)||(!!config.privJwk&&!!config.pubParam));
+  }catch(e){return false;}
 }
 function syncConfig(){
-  try{
-    var saved = JSON.parse(localStorage.getItem(SYNC_KEY) || "null");
-    if(saved && saved.room) return saved;
-  }catch(e){}
-  return {room:newRoomCode(),tournamentName:"",privJwk:null,pubParam:null};
+  var saved=null;
+  try{saved=JSON.parse(localStorage.getItem(SYNC_KEY)||"null");}catch(e){}
+  if(validSecureSyncConfig(saved))return saved;
+  return createSecureSyncConfig(!!saved,saved&&saved.tournamentName);
 }
 var childSync = syncConfig();
 var childPrivateKey = null;
+var syncEncryptionKey = null;
 var childPublishTimer = null;
+var childPublishInFlight = false;
+var childSyncError = "";
+var childViewerEncryptionKey = null;
+var childViewerVerificationKey = null;
+var childViewerTopic = "";
+var usedChildIvs = new Set();
+
+async function syncTopicFingerprint(pubParam){
+  var digest=await crypto.subtle.digest("SHA-256",b64urlDecode(pubParam));
+  return b64urlEncode(new Uint8Array(digest).slice(0,16));
+}
+function syncTopicName(room,fingerprint){
+  return "poker-timer-"+room+"-"+fingerprint;
+}
+function isRoomCode(value){
+  try{return /^[A-Za-z0-9_-]{22}$/.test(value)&&b64urlDecode(value).length===16;}catch(e){return false;}
+}
+function isPublicKeyParam(value){
+  try{
+    var bytes=b64urlDecode(value);
+    var key=JSON.parse(new TextDecoder().decode(bytes));
+    return !!key&&/^[A-Za-z0-9_-]{43}$/.test(key.x)&&/^[A-Za-z0-9_-]{43}$/.test(key.y)&&
+      b64urlDecode(key.x).length===32&&b64urlDecode(key.y).length===32;
+  }catch(e){return false;}
+}
 
 async function setupChildKeys(){
-  if(!(window.crypto && crypto.subtle)) return;
-  try{
-    if(childSync.privJwk){
-      childPrivateKey = await crypto.subtle.importKey("jwk", childSync.privJwk,
-        {name:"ECDSA",namedCurve:"P-256"}, true, ["sign"]);
-    }else{
-      var pair = await crypto.subtle.generateKey(
-        {name:"ECDSA",namedCurve:"P-256"}, true, ["sign","verify"]);
-      childPrivateKey = pair.privateKey;
-      childSync.privJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-      var pub = await crypto.subtle.exportKey("jwk", pair.publicKey);
-      childSync.pubParam = b64urlEncode(new TextEncoder().encode(JSON.stringify({x:pub.x,y:pub.y})));
-      persistChildSync();
-    }
-  }catch(e){ childPrivateKey = null; }
+  if(!(window.crypto&&crypto.subtle))throw new Error("このブラウザーは安全な暗号化に対応していません");
+  if(typeof CompressionStream==="undefined")throw new Error("このブラウザーは圧縮同期に対応していません");
+  if(!validSecureSyncConfig(childSync))throw new Error("同期設定を安全に初期化できません");
+  syncEncryptionKey=await crypto.subtle.importKey(
+    "raw",b64urlDecode(childSync.encryptionKey),{name:"AES-GCM"},false,["encrypt"]);
+  if(childSync.privJwk){
+    childPrivateKey=await crypto.subtle.importKey("jwk",childSync.privJwk,
+      {name:"ECDSA",namedCurve:"P-256"},true,["sign"]);
+    if(childSync.privJwk.x&&childSync.privJwk.y){
+      var expected=b64urlEncode(new TextEncoder().encode(JSON.stringify({
+        x:childSync.privJwk.x,y:childSync.privJwk.y
+      })));
+      if(expected!==childSync.pubParam)throw new Error("同期署名鍵が一致しません");
+    }else throw new Error("同期署名鍵が不完全です");
+  }else{
+    var pair=await crypto.subtle.generateKey(
+      {name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    childPrivateKey=pair.privateKey;
+    childSync.privJwk=await crypto.subtle.exportKey("jwk",pair.privateKey);
+    var pub=await crypto.subtle.exportKey("jwk",pair.publicKey);
+    childSync.pubParam=b64urlEncode(new TextEncoder().encode(JSON.stringify({x:pub.x,y:pub.y})));
+  }
+  childSync.topicFingerprint=await syncTopicFingerprint(childSync.pubParam);
+  if(!persistChildSync())throw new Error("同期設定をブラウザーに保存できません");
 }
 function persistChildSync(){
-  try{ localStorage.setItem(SYNC_KEY, JSON.stringify(childSync)); }catch(e){}
+  try{localStorage.setItem(SYNC_KEY,JSON.stringify(childSync));return true;}catch(e){return false;}
 }
 function childSnapshot(){
   var tournamentName = activeTournamentName();
@@ -3698,38 +3808,111 @@ function childSnapshot(){
     finishOrder:state.finishOrder.slice()
   };
 }
-function snapshotCanonical(s){
-  return JSON.stringify(s, function(key,value){
-    if(key === "sig") return undefined;
-    return value;
-  });
+function envelopeSigningBytes(envelope){
+  return new TextEncoder().encode([
+    "DEALTH-sync-v3",envelope.room,String(envelope.v),envelope.messageId,
+    String(envelope.sequence),String(envelope.generatedAt),envelope.iv,
+    envelope.ciphertext,envelope.compression
+  ].join("\n"));
+}
+function envelopeAdditionalData(envelope){
+  return new TextEncoder().encode([
+    "DEALTH-sync-v3",envelope.room,String(envelope.v),envelope.messageId,
+    String(envelope.sequence),String(envelope.generatedAt),envelope.compression
+  ].join("\n"));
+}
+async function nextChildSequence(){
+  async function allocate(){
+    var latest=Number.isSafeInteger(childSync.sequence)?childSync.sequence:0;
+    try{
+      var saved=JSON.parse(localStorage.getItem(SYNC_KEY)||"null");
+      if(saved&&saved.room===childSync.room&&Number.isSafeInteger(saved.sequence)){
+        latest=Math.max(latest,saved.sequence);
+      }
+    }catch(e){}
+    var sequence=Math.max(Date.now(),latest+1);
+    if(!Number.isSafeInteger(sequence))throw new Error("同期番号を安全に更新できません");
+    childSync.sequence=sequence;
+    if(!persistChildSync())throw new Error("同期番号をブラウザーに保存できません");
+    return sequence;
+  }
+  if(navigator.locks&&navigator.locks.request){
+    return navigator.locks.request("dealth-sync-sequence-"+childSync.room,allocate);
+  }
+  return allocate();
+}
+function freshChildIv(){
+  for(var attempt=0;attempt<10;attempt++){
+    var iv=crypto.getRandomValues(new Uint8Array(12));
+    var encoded=b64urlEncode(iv);
+    if(!usedChildIvs.has(encoded)){
+      usedChildIvs.add(encoded);
+      return iv;
+    }
+  }
+  throw new Error("一意な暗号化IVを生成できません");
+}
+async function transformBytes(bytes,transform,maxOutputBytes){
+  var stream=new Blob([bytes]).stream().pipeThrough(new transform("gzip"));
+  if(!maxOutputBytes)return new Uint8Array(await new Response(stream).arrayBuffer());
+  var reader=stream.getReader(),chunks=[],total=0;
+  while(true){
+    var part=await reader.read();
+    if(part.done)break;
+    total+=part.value.length;
+    if(total>maxOutputBytes){
+      await reader.cancel();
+      throw new Error("子タイマーの受信データが大きすぎます");
+    }
+    chunks.push(part.value);
+  }
+  var output=new Uint8Array(total),offset=0;
+  chunks.forEach(function(chunk){output.set(chunk,offset);offset+=chunk.length;});
+  return output;
+}
+async function createChildEnvelope(payload){
+  var compressed=await transformBytes(new TextEncoder().encode(JSON.stringify(payload)),CompressionStream);
+  var sequence=await nextChildSequence();
+  var messageId=b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  var iv=freshChildIv();
+  var envelope={
+    v:3,room:childSync.room,messageId:messageId,sequence:sequence,
+    generatedAt:payload.updatedAt,iv:b64urlEncode(iv),ciphertext:"",compression:"gzip"
+  };
+  var ciphertext=await crypto.subtle.encrypt({
+    name:"AES-GCM",iv:iv,additionalData:envelopeAdditionalData(envelope)
+  },syncEncryptionKey,compressed);
+  envelope.ciphertext=b64urlEncode(ciphertext);
+  envelope.signature=b64urlEncode(await crypto.subtle.sign(
+    {name:"ECDSA",hash:"SHA-256"},childPrivateKey,envelopeSigningBytes(envelope)));
+  return envelope;
 }
 async function publishChildNow(){
-  if(IS_CHILD) return;
-  var payload = childSnapshot();
-  if(childPrivateKey){
-    try{
-      var sig = await crypto.subtle.sign(
-        {name:"ECDSA",hash:"SHA-256"}, childPrivateKey,
-        new TextEncoder().encode(snapshotCanonical(payload)));
-      payload.sig = b64urlEncode(sig);
-    }catch(e){}
-  }
+  if(IS_CHILD||childPublishInFlight||!childPrivateKey||!syncEncryptionKey||!childSync.topicFingerprint)return;
+  childPublishInFlight=true;
   try{
-    await fetch("https://ntfy.sh/poker-timer-" + childSync.room, {
-      method:"POST",
-      headers:{"Content-Type":"text/plain"},
-      body:JSON.stringify(payload),
-      cache:"no-store"
-    });
-  }catch(e){}
-  try{
+    var envelope=await createChildEnvelope(childSnapshot());
     if("BroadcastChannel" in window){
-      var channel=new BroadcastChannel("poker-timer-"+childSync.room);
-      channel.postMessage(payload);
-      channel.close();
+      try{
+        var channel=new BroadcastChannel(syncTopicName(childSync.room,childSync.topicFingerprint));
+        channel.postMessage(envelope);
+        channel.close();
+      }catch(channelError){console.warn("[DEALTH timer sync] BroadcastChannel publish failed",channelError);}
     }
-  }catch(e){}
+    if(!cloudClient&&!initCloudClient())throw new Error("Supabase同期リレーが設定されていません");
+    var result=await cloudClient.functions.invoke("publish-timer-snapshot",{
+      body:{room:childSync.room,pk:childSync.pubParam,envelope:envelope}
+    });
+    if(result.error)throw result.error;
+    if(!result.data||result.data.published!==true)throw new Error("ntfy.shへの同期送信を確認できません");
+    if(childSyncError){childSyncError="";renderChildShare();}
+  }catch(e){
+    console.error("[DEALTH timer sync] Snapshot publish failed",e);
+    childSyncError=e&&e.message?e.message:"同期送信に失敗しました";
+    renderChildShare();
+  }finally{
+    childPublishInFlight=false;
+  }
 }
 function scheduleChildPublish(){
   if(IS_CHILD) return;
@@ -3738,29 +3921,31 @@ function scheduleChildPublish(){
 }
 function childViewerURL(){
   var base = location.protocol + "//" + location.host + location.pathname;
-  if(location.protocol === "file:" || !location.host){
+  if((location.protocol!=="https:"&&location.protocol!=="http:")||!location.host||
+      !isRoomCode(childSync.room)||!childSync.topicFingerprint||!childSync.encryptionKey||
+      !childSync.pubParam){
     return "";
   }
   var url = base + "?room=" + encodeURIComponent(childSync.room);
   if(childSync.pubParam) url += "&pk=" + encodeURIComponent(childSync.pubParam);
-  return url;
+  url += "&sync=3";
+  return url+"#key="+encodeURIComponent(childSync.encryptionKey);
 }
 function renderChildShare(){
   var url = childViewerURL();
   var link = $("child-url"), warning = $("child-share-warning"), qr = $("child-qr");
   $("share-tournament-name").textContent=activeTournamentName();
   link.textContent = url || "HTTP/HTTPSで公開したページのURLが必要です";
-  warning.hidden = !!url;
-  if(!url){
-    warning.hidden = false;
-    warning.textContent = "file://ではスマホへ直接同期できません。HTTP公開後にこの画面を開いてください。";
-  }
+  var messages=[];
+  if(childSync.needsReshare)messages.push("同期方式を安全化しました。以前の子タイマーURLは使用できません。新しいURLを再共有してください。以前のトピックに送信済みのデータは、この変更では削除されません。");
+  if(childSyncError)messages.push(childSyncError+"。Supabaseのpublish-timer-snapshot Edge Functionを確認してください。");
+  if(!url)messages.push("安全な同期設定の準備中、またはHTTPS/HTTPで公開したURLが必要です。");
+  warning.hidden=!messages.length;
+  warning.textContent=messages.join(" ");
   qr.innerHTML = "";
   if(url && window.QRCode){
     new QRCode(qr,{text:url,width:148,height:148,correctLevel:QRCode.CorrectLevel.M});
-  }else if(!url){
-    qr.textContent = "公開URLが必要";
-  }
+  }else if(!url)qr.textContent = "公開URLが必要";
 }
 
 var childTimerLastIdx = -1;
@@ -3863,57 +4048,174 @@ function renderChildResults(){
   });
   box.innerHTML=html||'<li><span>順位記録待ち</span></li>';
 }
-async function acceptChildState(raw){
-  var parsed;
-  try{parsed=JSON.parse(raw);}catch(e){return;}
-  if(!parsed||!parsed.timer)return;
-  if(childState&&parsed.updatedAt<childState.updatedAt)return;
-  childState=parsed;
-  try{localStorage.setItem("poker-child-archive-"+childRoomCode,JSON.stringify(parsed));}catch(e){}
+function isRecord(value){return !!value&&typeof value==="object"&&!Array.isArray(value);}
+function validSnapshot(s){
+  if(!isRecord(s)||!Number.isSafeInteger(s.updatedAt)||typeof s.tournamentName!=="string"||
+      s.tournamentName.length>200||!isRecord(s.timer))return false;
+  var t=s.timer;
+  if(typeof t.name!=="string"||t.name.length>200||!Number.isFinite(Number(t.stack))||Number(t.stack)<0||
+      !Number.isFinite(Number(t.addonChips))||Number(t.addonChips)<0||
+      !Array.isArray(t.levels)||t.levels.length<1||t.levels.length>500||
+      !Number.isInteger(t.lv)||t.lv<0||t.lv>=t.levels.length||typeof t.running!=="boolean"||
+      !(t.endsAt===null||Number.isFinite(t.endsAt))||
+      !(t.remainMs===null||Number.isFinite(t.remainMs)))return false;
+  for(var li=0;li<t.levels.length;li++){
+    var level=t.levels[li];
+    if(!Array.isArray(level)||level.length!==5||
+        !level.slice(0,4).every(function(n){return Number.isFinite(Number(n))&&Number(n)>=0;})||
+        !(level[4]===0||level[4]===1))return false;
+  }
+  if(!Number.isSafeInteger(s.entries)||s.entries<0||!Number.isSafeInteger(s.busts)||
+      s.busts<0||s.busts>s.entries||!Number.isSafeInteger(s.addons)||s.addons<0||
+      !Array.isArray(s.players)||s.players.length>500||!Array.isArray(s.tables)||
+      s.tables.length>100||!Array.isArray(s.finishOrder)||s.finishOrder.length>500)return false;
+  var idSet=new Set();
+  function validId(id){return (typeof id==="string"&&id.length>0&&id.length<=128)||
+    (typeof id==="number"&&Number.isSafeInteger(id));}
+  function idKey(id){return typeof id+":"+String(id);}
+  for(var pi=0;pi<s.players.length;pi++){
+    var player=s.players[pi];
+    if(!isRecord(player)||!validId(player.id)||!Number.isSafeInteger(player.no)||player.no<0||
+        typeof player.name!=="string"||player.name.length>200||typeof player.busted!=="boolean")return false;
+    var key=idKey(player.id);
+    if(idSet.has(key))return false;
+    idSet.add(key);
+  }
+  var assigned=new Set();
+  for(var ti=0;ti<s.tables.length;ti++){
+    if(!Array.isArray(s.tables[ti])||s.tables[ti].length>500)return false;
+    for(var si=0;si<s.tables[ti].length;si++){
+      var seat=s.tables[ti][si];
+      if(!isRecord(seat)||!validId(seat.playerId)||!Number.isSafeInteger(seat.seat)||
+          seat.seat<0||!idSet.has(idKey(seat.playerId)))return false;
+      var assignedKey=idKey(seat.playerId);
+      if(assigned.has(assignedKey))return false;
+      assigned.add(assignedKey);
+    }
+  }
+  if(s.noMoreEntry!==null){
+    if(!isRecord(s.noMoreEntry)||!Array.isArray(s.noMoreEntry.aliveIds)||
+        !Array.isArray(s.noMoreEntry.preBustedIds)||!Number.isSafeInteger(s.noMoreEntry.entries)||
+        s.noMoreEntry.entries<0||s.noMoreEntry.aliveIds.length>500||
+        s.noMoreEntry.preBustedIds.length>500)return false;
+    var rankIds=new Set();
+    var groups=[s.noMoreEntry.aliveIds,s.noMoreEntry.preBustedIds];
+    for(var gi=0;gi<groups.length;gi++){
+      for(var ii=0;ii<groups[gi].length;ii++){
+        var id=groups[gi][ii], keyId=idKey(id);
+        if(!validId(id)||!idSet.has(keyId)||rankIds.has(keyId))return false;
+        rankIds.add(keyId);
+      }
+    }
+  }
+  var finishIds=new Set();
+  for(var fi=0;fi<s.finishOrder.length;fi++){
+    var finishId=s.finishOrder[fi], finishKey=idKey(finishId);
+    if(!validId(finishId)||!idSet.has(finishKey)||finishIds.has(finishKey))return false;
+    finishIds.add(finishKey);
+  }
+  return true;
+}
+function validChildEnvelope(e){
+  var expectedKeys=["v","room","messageId","sequence","generatedAt","iv","ciphertext","compression","signature"];
+  if(!isRecord(e)||Object.keys(e).length!==expectedKeys.length||
+      expectedKeys.some(function(key){return !Object.prototype.hasOwnProperty.call(e,key);})||
+      e.v!==3||e.room!==childRoomCode||!Number.isSafeInteger(e.sequence)||e.sequence<=0||
+      !Number.isSafeInteger(e.generatedAt)||e.generatedAt<=0||e.compression!=="gzip"||
+      typeof e.messageId!=="string"||typeof e.iv!=="string"||
+      typeof e.ciphertext!=="string"||typeof e.signature!=="string")return false;
+  try{
+    return /^[A-Za-z0-9_-]{22}$/.test(e.messageId)&&b64urlDecode(e.messageId).length===16&&
+      b64urlDecode(e.iv).length===12&&b64urlDecode(e.ciphertext).length>=16&&
+      b64urlDecode(e.ciphertext).length<=2800&&b64urlDecode(e.signature).length===64;
+  }catch(error){return false;}
+}
+var childLastSequence=0;
+var childAcceptedMessageIds=new Set();
+var childAcceptQueue=Promise.resolve();
+async function processChildEnvelope(value){
+  var envelope=value;
+  if(typeof value==="string"){
+    try{envelope=JSON.parse(value);}catch(e){return false;}
+  }
+  if(!validChildEnvelope(envelope))return false;
+  var now=Date.now();
+  if(envelope.generatedAt>now+10000||now-envelope.generatedAt>60000||
+      envelope.sequence<=childLastSequence||childAcceptedMessageIds.has(envelope.messageId))return false;
+  try{
+    var verified=await crypto.subtle.verify(
+      {name:"ECDSA",hash:"SHA-256"},childViewerVerificationKey,
+      b64urlDecode(envelope.signature),envelopeSigningBytes(envelope));
+    if(!verified)return false;
+    var plaintext=await crypto.subtle.decrypt({
+      name:"AES-GCM",iv:b64urlDecode(envelope.iv),additionalData:envelopeAdditionalData(envelope)
+    },childViewerEncryptionKey,b64urlDecode(envelope.ciphertext));
+    var decompressed=await transformBytes(new Uint8Array(plaintext),DecompressionStream,200000);
+    var parsed=JSON.parse(new TextDecoder().decode(decompressed));
+    if(parsed.updatedAt!==envelope.generatedAt||!validSnapshot(parsed))return false;
+    childState=parsed;
+    childLastSequence=envelope.sequence;
+    childAcceptedMessageIds.add(envelope.messageId);
+    if(childAcceptedMessageIds.size>256){
+      childAcceptedMessageIds.delete(childAcceptedMessageIds.values().next().value);
+    }
+    try{localStorage.setItem("poker-child-archive-v3-"+childRoomCode,JSON.stringify(envelope));}catch(e){}
+  }catch(e){return false;}
   var status=$("child-sync-status");
   if(status)status.textContent="親タイマーと同期中";
   renderChild();
+  return true;
 }
-async function pollChildState(){
-  try{
-    var res=await fetch("https://ntfy.sh/poker-timer-"+childRoomCode+"/json?poll=1&since=all",{cache:"no-store"});
-    if(!res.ok)return;
-    var lines=(await res.text()).split("\n");
-    for(var i=lines.length-1;i>=0;i--){
-      if(!lines[i].trim())continue;
-      try{
-        var ev=JSON.parse(lines[i]);
-        if(ev.event==="message"&&ev.message){await acceptChildState(ev.message);return;}
-      }catch(e){}
-    }
-  }catch(e){}
+function acceptChildEnvelope(value){
+  var result=childAcceptQueue.then(function(){return processChildEnvelope(value);});
+  childAcceptQueue=result.then(function(){},function(){});
+  return result;
 }
-function initChildMode(){
+async function initChildMode(){
   var wrap=document.querySelector(".wrap");
   if(wrap)wrap.hidden=true;
   $("viewer-app").hidden=false;
+  var status=$("child-sync-status");
+  if(syncVersionParam!=="3"||!isRoomCode(childRoomCode)||!isPublicKeyParam(childPubKeyParam)||!childSecretParam){
+    status.textContent="この共有リンクは旧形式または不完全です。親画面で新しい安全な子タイマーURLを作成して再共有し、この画面を新しいURLで開き直してください。";
+    return;
+  }
+  if(typeof DecompressionStream==="undefined"){
+    status.textContent="このブラウザーは圧縮同期に対応していません。対応ブラウザーで開いてください。";
+    return;
+  }
   try{
-    var archived=JSON.parse(localStorage.getItem("poker-child-archive-"+childRoomCode)||"null");
-    if(archived&&archived.timer){childState=archived;renderChild();}
+    var keyBytes=b64urlDecode(childSecretParam);
+    if(keyBytes.length!==32)throw new Error("共有鍵が不正です");
+    var publicData=JSON.parse(new TextDecoder().decode(b64urlDecode(childPubKeyParam)));
+    childViewerEncryptionKey=await crypto.subtle.importKey("raw",keyBytes,{name:"AES-GCM"},false,["decrypt"]);
+    childViewerVerificationKey=await crypto.subtle.importKey("jwk",{
+      kty:"EC",crv:"P-256",x:publicData.x,y:publicData.y,ext:true
+    },{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+    childViewerTopic=syncTopicName(childRoomCode,await syncTopicFingerprint(childPubKeyParam));
+  }catch(e){
+    status.textContent="共有リンクの鍵を読み込めません。親画面から新しいURLを取得してください。";
+    return;
+  }
+  try{
+    var archived=JSON.parse(localStorage.getItem("poker-child-archive-v3-"+childRoomCode)||"null");
+    if(archived)await acceptChildEnvelope(archived);
   }catch(e){}
-  pollChildState();
-  var es=new EventSource("https://ntfy.sh/poker-timer-"+childRoomCode+"/sse");
+  if(status&&!childState)status.textContent="接続中。親タイマーからの同期を待っています。";
+  var es=new EventSource("https://ntfy.sh/"+childViewerTopic+"/sse");
   es.onopen=function(){
-    var status=$("child-sync-status");
-    if(status&&childState)status.textContent="親タイマーと同期中";
+    if(status)status.textContent=childState?"親タイマーと同期中":"接続中。親タイマーからの同期を待っています。";
   };
   es.onmessage=function(e){
-    try{var ev=JSON.parse(e.data);if(ev.event==="message"&&ev.message)acceptChildState(ev.message);}catch(e){}
+    try{var ev=JSON.parse(e.data);if(ev.event==="message"&&ev.message)acceptChildEnvelope(ev.message);}catch(e){}
   };
   es.onerror=function(){
-    var status=$("child-sync-status");
     if(status)status.textContent="再接続中（定期更新で復旧します）";
   };
-  setInterval(pollChildState,5000);
   try{
     if("BroadcastChannel" in window){
-      var channel=new BroadcastChannel("poker-timer-"+childRoomCode);
-      channel.onmessage=function(e){if(e.data&&e.data.timer)acceptChildState(JSON.stringify(e.data));};
+      var channel=new BroadcastChannel(childViewerTopic);
+      channel.onmessage=function(e){acceptChildEnvelope(e.data);};
     }
   }catch(e){}
   setInterval(renderChild,250);
@@ -3945,11 +4247,16 @@ function initChildMode(){
 }
 
 async function initParentSync(){
-  await setupChildKeys();
-  persistChildSync();
-  renderChildShare();
-  publishChildNow();
-  setInterval(publishChildNow,10000);
+  try{
+    await setupChildKeys();
+    renderChildShare();
+    await publishChildNow();
+    setInterval(publishChildNow,10000);
+  }catch(e){
+    console.error("[DEALTH timer sync] Secure setup failed",e);
+    childSyncError=e&&e.message?e.message:"安全な同期設定を初期化できません";
+    renderChildShare();
+  }
 }
 
 if(IS_CHILD){
