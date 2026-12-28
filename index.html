@@ -183,6 +183,7 @@
     min-height:44px;display:flex;align-items:center;cursor:pointer;
     color:var(--dim);font-size:13px;letter-spacing:.04em;
   }
+  .seat-tag{font-family:var(--mono);color:var(--dim);background:#202020;padding:1px 6px}
   .tag{font-size:11px;border:1px solid var(--line-soft);color:var(--dim);padding:1px 6px;flex:none}
   .mini{min-height:36px;padding:4px 10px;font-size:13px;flex:none}
 
@@ -196,6 +197,29 @@
   .seatrow .seat{font-family:var(--mono);color:var(--faint);width:3.4em;flex:none;font-size:13px}
   .seatrow .name{flex:1;min-width:0;overflow-wrap:anywhere}
   .seatrow.busted .name{color:var(--faint);text-decoration:line-through}
+  .oval-wrap{padding:14px 8px 20px;overflow-x:auto}
+  .oval{position:relative;width:100%;min-width:280px;max-width:600px;aspect-ratio:100/56;margin:0 auto}
+  .oval-felt{position:absolute;left:8%;right:8%;top:12.5%;bottom:12.5%;border-radius:9999px!important;background:#0e0e0e;box-shadow:inset 0 0 0 2px var(--line-soft);display:grid;place-items:center}
+  .oval-name{font-family:var(--mono);font-weight:700;letter-spacing:.12em;color:var(--dim);font-size:14px}
+  .oseat{position:absolute;transform:translate(-50%,-50%);width:clamp(54px,15%,88px);min-height:38px;padding:3px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;text-align:center;background:#222;color:var(--ink);font-size:11px;line-height:1.2;font-weight:500;border:0!important;border-radius:0!important}
+  .oseat .ono{font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .oseat .on{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .oseat.empty{background:#121212;color:var(--faint)}
+  .oseat.busted .on{color:var(--faint);text-decoration:line-through}
+  .oseat.dealer{width:34px;min-height:26px;font-family:var(--mono);font-weight:800;color:#000;background:var(--ink)}
+  button.oseat{cursor:pointer}
+  button.oseat:active{transform:translate(-50%,-50%)} /* 既定の:activeのtranslateYで席がずれてクリックが外れるのを防ぐ */
+  .oseat.picked,.oseat.menu-open{background:var(--ink);color:#000}
+  .oseat.picked .ono,.oseat.menu-open .ono{color:#444}
+  .oseat.target{background:rgba(105,193,138,.28);color:#9be0b4;animation:seatpulse 1s ease-in-out infinite}
+  @keyframes seatpulse{50%{background:rgba(105,193,138,.12)}}
+  .move-bar{align-items:center;gap:10px;position:sticky;top:0;z-index:20;background:#111;padding:10px 14px;margin-bottom:8px}
+  .move-bar[hidden]{display:none}
+  .move-hint{font-size:13px;color:var(--dim)}
+  .seat-menu{padding:4px 14px 14px}
+  .seat-menu-name{font-size:15px;font-weight:700;margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .seat-menu-btns{display:flex;gap:8px;flex-wrap:wrap}
+  .seat-menu-btns button{flex:1 1 72px}
   /* 抽選2種を並べる */
   .draw-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .draw-option{display:flex;flex-direction:column}
@@ -548,6 +572,10 @@
     </div>
     <div id="new-table-panel"></div>
     <div id="table-alert"></div>
+    <div class="row move-bar" id="move-bar" hidden>
+      <span class="move-hint" id="move-hint"></span>
+      <button id="move-cancel-btn" class="ghost">キャンセル</button>
+    </div>
     <div id="tables-view"></div>
   </section>
 
@@ -2973,7 +3001,12 @@ function renderPlayers(){
   }
   var closed = entryClosed();
   var lastOneId = winnerId();
+  var hasFreeSeat = state.tables.length > 0 && freeSeatCount() > 0;
   box.innerHTML = '<ul class="players">' + state.players.map(function(p){
+    var seat = seatOf(p.id);
+    var seatTag = seat
+      ? '<span class="tag seat-tag">' + (seat.ti + 1) + '-' + seat.entry.seat + '</span>'
+      : '';
     var nameCell;
     if(p.id === editingId){
       nameCell = '<input class="name-input" data-name-input="' + p.id + '" type="text" ' +
@@ -2984,25 +3017,41 @@ function renderPlayers(){
       nameCell = '<button class="name' + (p.name ? "" : " unnamed") + '" data-edit-name="' + p.id + '" ' +
         'aria-label="' + esc(displayName(p)) + 'の名前を編集">' + esc(displayName(p)) + '</button>';
     }
-    /* 飛んだ人はREBUYと削除のみ（ADD-ON・BUST・離席の表示や離席ボタンは出さない） */
-    return '<li class="' + (p.busted?"busted":"") + '">' +
-      '<span class="no">' + p.no + '</span>' +
-      nameCell +
-      (p.busted ? '' :
-        '<button class="mini' + (p.addons ? "" : " ghost") + '" data-addon="' + p.id + '" ' +
+    var actions;
+    if(p.busted){
+      /* 飛んだ人はREBUYと削除のみ（ADD-ON・BUST・離席の表示や離席ボタンは出さない） */
+      actions = (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
+        '<button class="mini" data-bust="' + p.id + '"' +
+        ((closed || p.id === lastOneId) ? " disabled" : "") + '>REBUY</button>' +
+        '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
+        ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button>';
+    }else if(!seat){
+      /* 未配席の参加者は配席と削除のみ（ADD-ON・BUSTは表示しない） */
+      actions = (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
+        '<button class="mini" data-assign-seat="' + p.id + '"' +
+        (!hasFreeSeat ? " disabled" : "") + '>配席</button>' +
+        '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
+        ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button>';
+    }else{
+      actions = '<button class="mini' + (p.addons ? "" : " ghost") + '" data-addon="' + p.id + '" ' +
         (!addonWindowOpen() ? " disabled" : "") +
         ' aria-label="' + esc(displayName(p)) + 'にADD-ON（現在' + (p.addons||0) + '回）">ADD-ON' +
-        (p.addons ? ' ×' + p.addons : '') + '</button>') +
-      (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
-      '<button class="mini ' + (p.busted ? "" : "ghost") + '" data-bust="' + p.id + '"' +
-      ((closed && p.busted) || p.id === lastOneId ? " disabled" : "") + '>' +
-      (p.busted ? "REBUY" : "BUST") + '</button>' +
-      '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
-      ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button></li>';
+        (p.addons ? ' ×' + p.addons : '') + '</button>' +
+        (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
+        '<button class="mini ghost" data-bust="' + p.id + '"' +
+        (p.id === lastOneId ? " disabled" : "") + '>BUST</button>' +
+        '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
+        ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button>';
+    }
+    return '<li class="' + (p.busted?"busted":"") + '">' +
+      '<span class="no">' + p.no + '</span>' +
+      nameCell + seatTag + actions + '</li>';
   }).join("") + "</ul>";
 }
 function renderSeats(){
   $("seats-per-table").value = state.seatsPerTable;
+  if(seatMenuId != null && (!playerById(seatMenuId) || !seatOf(seatMenuId))) seatMenuId = null;
+  renderMoveBar();
   var total = state.players.length;
   var aliveN = alivePlayers().length;
   var bustedN = total - aliveN;
@@ -3070,26 +3119,160 @@ function renderSeats(){
     view.innerHTML = '<div class="empty">抽選するとここに席が表示されます</div>' + unseatedHtml;
     return;
   }
+  var menuSeat = seatMenuId != null ? seatOf(seatMenuId) : null;
   view.innerHTML = state.tables.map(function(table, ti){
     var alive = table.filter(function(s){ var p=playerById(s.playerId); return p && !p.busted; }).length;
-    var rows = table.slice().sort(function(a,b){return a.seat-b.seat;}).map(function(s){
-      var p = playerById(s.playerId);
-      if(!p) return "";
-      return '<div class="seatrow ' + (p.busted?"busted":"") + '">' +
-        '<span class="seat">Seat ' + s.seat + '</span>' +
-        '<span class="name">' + esc(displayName(p)) + '</span>' +
-        (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
-        (p.busted ? '<span class="tag">BUST・着席中</span>' : '') +
-        '<button class="mini ' + (p.busted?"":"ghost") + '" data-bust="' + p.id + '"' +
-        ((entryClosed() && p.busted) || p.id === winnerId() ? " disabled" : "") + '>' +
-        (p.busted ? "REBUY" : "BUST") + '</button>' +
-        (p.busted
-          ? '<button class="mini ghost" data-leave-seat="' + p.id + '">離席</button>' : '') +
-        '</div>';
-    }).join("");
+    var menuHtml = (menuSeat && menuSeat.ti === ti)
+      ? seatMenuHtml(playerById(seatMenuId), ti, menuSeat.entry.seat)
+      : "";
     return '<div class="tablebox"><header><b>TABLE ' + (ti+1) + '</b>' +
-      '<span>' + alive + ' / ' + table.length + '人</span></header>' + rows + '</div>';
+      '<span>' + alive + ' / ' + table.length + '人</span></header>' +
+      renderOvalTable(table, ti) + menuHtml + '</div>';
   }).join("") + unseatedHtml;
+}
+/* ---- 席決め: ポーカーテーブル表示・プレイヤーメニュー・席移動 ---- */
+var seatMove = null;   /* null | {playerId} 移動先の空席を選ぶ待ち */
+var seatMenuId = null; /* プレイヤー名をタップして開いたメニューの対象 */
+function seatOf(playerId){
+  for(var ti=0; ti<state.tables.length; ti++){
+    for(var i=0; i<state.tables[ti].length; i++){
+      if(state.tables[ti][i].playerId === playerId) return {ti:ti, entry:state.tables[ti][i]};
+    }
+  }
+  return null;
+}
+function seatSinglePlayerRandom(playerId){
+  var p = playerById(playerId);
+  if(!p || p.busted || seatOf(playerId)) return;
+  if(!state.tables.length || freeSeatCount() === 0){
+    toast("空き席がないため配席できません");
+    return;
+  }
+  var seats = Math.max(2, state.seatsPerTable || 9);
+  var empties = [];
+  for(var ti=0; ti<state.tables.length; ti++){
+    var used = {};
+    state.tables[ti].forEach(function(s){ used[s.seat] = true; });
+    for(var n=1; n<=seats; n++){
+      if(!used[n]) empties.push({ti:ti, seat:n});
+    }
+  }
+  var chosen;
+  if(empties.length){
+    chosen = empties[Math.floor(Math.random() * empties.length)];
+  }else{
+    var bustedSeats = [];
+    for(var bti=0; bti<state.tables.length; bti++){
+      state.tables[bti].forEach(function(s){
+        var q = playerById(s.playerId);
+        if(q && q.busted) bustedSeats.push({ti:bti, entry:s, seat:s.seat});
+      });
+    }
+    if(!bustedSeats.length){
+      toast("空き席がないため配席できません");
+      return;
+    }
+    chosen = bustedSeats[Math.floor(Math.random() * bustedSeats.length)];
+    state.tables[chosen.ti] = state.tables[chosen.ti].filter(function(s){ return s !== chosen.entry; });
+  }
+  state.tables[chosen.ti].push({playerId:p.id, seat:chosen.seat});
+  state.tables[chosen.ti].sort(function(a,b){ return a.seat - b.seat; });
+  save(); renderAll();
+  toast(displayName(p) + " を " + (chosen.ti + 1) + "-" + chosen.seat + "（Table " + (chosen.ti + 1) + " Seat " + chosen.seat + "）に配席しました");
+}
+/* 上下が平行な直線・左右が外に凸の半円のテーブル外周を弧長で等分し、
+   ディーラー(真上)から時計回りに座席を並べる。座標は幅100×高さ56の枠内 */
+var OV_W = 100, OV_H = 56, OV_R = 21, OV_L = 42;
+function ovalPoint(s){
+  var L = OV_L, r = OV_R, cy = OV_H / 2, cx1 = 50 - L / 2, cx2 = 50 + L / 2;
+  var P = 2 * L + 2 * Math.PI * r;
+  s = ((s % P) + P) % P;
+  var x, y, t;
+  if(s < L / 2){ x = 50 + s; y = cy - r; }
+  else if(s < L / 2 + Math.PI * r){ t = (s - L / 2) / r; x = cx2 + r * Math.sin(t); y = cy - r * Math.cos(t); }
+  else if(s < 3 * L / 2 + Math.PI * r){ x = cx2 - (s - L / 2 - Math.PI * r); y = cy + r; }
+  else if(s < 3 * L / 2 + 2 * Math.PI * r){ t = (s - 3 * L / 2 - Math.PI * r) / r; x = cx1 - r * Math.sin(t); y = cy + r * Math.cos(t); }
+  else { x = cx1 + (s - 3 * L / 2 - 2 * Math.PI * r); y = cy - r; }
+  return {x: x / OV_W * 100, y: y / OV_H * 100};
+}
+function renderOvalTable(table, ti){
+  var n = Math.max(2, state.seatsPerTable || 9);
+  var P = 2 * OV_L + 2 * Math.PI * OV_R;
+  var bySeat = {};
+  table.forEach(function(s){ bySeat[s.seat] = s; });
+  var seatsHtml = "";
+  for(var k=1; k<=n; k++){
+    var pt = ovalPoint(P * k / (n + 1));
+    var s = bySeat[k], p = s ? playerById(s.playerId) : null;
+    var label = (ti + 1) + "-" + k;
+    var cls = "oseat", attr = "";
+    if(p){
+      cls += " taken" + (p.busted ? " busted" : "");
+      if(seatMove && seatMove.playerId === p.id) cls += " picked";
+      else if(!seatMove && seatMenuId === p.id) cls += " menu-open";
+      attr = ' data-seat-player="' + p.id + '"';
+    }else{
+      cls += " empty";
+      if(seatMove){ cls += " target"; attr = ' data-move-to="' + ti + ':' + k + '"'; }
+    }
+    var tag = attr ? "button" : "div";
+    seatsHtml += '<' + tag + (attr ? ' type="button"' : '') + ' class="' + cls + '"' + attr +
+      ' style="left:' + pt.x.toFixed(2) + '%;top:' + pt.y.toFixed(2) + '%">' +
+      '<span class="ono">' + label + '</span>' +
+      (p ? '<span class="on">' + esc(displayName(p)) + '</span>' : '') +
+      '</' + tag + '>';
+  }
+  var dp = ovalPoint(0);
+  return '<div class="oval-wrap"><div class="oval">' +
+    '<div class="oval-felt"><span class="oval-name">Table ' + (ti+1) + '</span></div>' +
+    '<div class="oseat dealer" style="left:' + dp.x.toFixed(2) + '%;top:' + dp.y.toFixed(2) + '%">D</div>' +
+    seatsHtml + '</div></div>';
+}
+function renderMoveBar(){
+  var hint = $("move-hint"), bar = $("move-bar");
+  if(seatMove && !seatOf(seatMove.playerId)) seatMove = null;
+  if(seatMove){
+    var p = playerById(seatMove.playerId);
+    bar.hidden = false;
+    hint.textContent = (p ? displayName(p) : "") + " の移動先の空席を選んでください";
+  }else{
+    bar.hidden = true;
+  }
+}
+function seatMenuHtml(p, ti, seatNo){
+  if(!p) return "";
+  var closed = entryClosed();
+  var bustDisabled = (closed && p.busted) || p.id === winnerId();
+  return '<div class="seat-menu">' +
+    '<div class="seat-menu-name"><span class="tag seat-tag">' + (ti + 1) + '-' + seatNo + '</span>' +
+    esc(displayName(p)) +
+    (p.busted ? '<span class="tag">BUST</span>' : '') + (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
+    (p.addons ? '<span class="tag">ADD-ON ×' + p.addons + '</span>' : '') + '</div>' +
+    '<div class="seat-menu-btns">' +
+    '<button data-sm="move">席移動</button>' +
+    '<button data-sm="bust"' + (bustDisabled ? ' disabled' : '') + '>' + (p.busted ? 'REBUY' : 'BUST') + '</button>' +
+    '<button data-sm="addon"' + (p.busted || !addonWindowOpen() ? ' disabled' : '') + '>ADD-ON</button>' +
+    '<button data-sm="leave"' + (p.busted ? '' : ' disabled') + '>離席</button>' +
+    '<button class="ghost" data-sm="close">閉じる</button></div></div>';
+}
+function movePlayerTo(playerId, ti, seatNo){
+  var from = seatOf(playerId);
+  var table = state.tables[ti];
+  if(!from || !table) return;
+  if(table.some(function(s){ return s.seat === seatNo; })) return;
+  if(from.ti === ti){
+    from.entry.seat = seatNo;
+  }else{
+    state.tables[from.ti] = state.tables[from.ti].filter(function(s){ return s !== from.entry; });
+    from.entry.seat = seatNo;
+    table.push(from.entry);
+    if(!state.tables[from.ti].length) state.tables.splice(from.ti, 1);
+  }
+  state.tables.forEach(function(t){ t.sort(function(a,b){ return a.seat - b.seat; }); });
+  seatMove = null; seatMenuId = null;
+  save(); renderAll();
+  var p = playerById(playerId);
+  toast((p ? displayName(p) : "プレイヤー") + "を移動しました");
 }
 function renderPayout(){
   var po = state.payout;
@@ -3231,6 +3414,8 @@ $("add-bulk").addEventListener("click", function(){
   $("bulk-names").value = "";
 });
 $("players-list").addEventListener("click", function(e){
+  var assignBtn = e.target.closest("[data-assign-seat]");
+  if(assignBtn){ seatSinglePlayerRandom(Number(assignBtn.dataset.assignSeat)); return; }
   var addonBtn = e.target.closest("[data-addon]");
   if(addonBtn){ addAddon(Number(addonBtn.dataset.addon)); return; }
   var leaveBtn = e.target.closest("[data-leave-seat]");
@@ -3356,7 +3541,36 @@ $("new-table-panel").addEventListener("change", function(e){
   else delete moverSelection[id];
   renderSeats();
 });
+$("move-cancel-btn").addEventListener("click", function(){
+  seatMove = null;
+  renderSeats();
+});
 $("tables-view").addEventListener("click", function(e){
+  var smBtn = e.target.closest("[data-sm]");
+  if(smBtn){
+    if(smBtn.disabled || seatMenuId == null) return;
+    var id = seatMenuId, act = smBtn.dataset.sm;
+    if(act === "close"){ seatMenuId = null; renderSeats(); }
+    else if(act === "move"){ seatMove = {playerId:id}; seatMenuId = null; renderSeats(); }
+    else if(act === "bust"){ toggleBust(id); }
+    else if(act === "addon"){ addAddon(id); }
+    else if(act === "leave"){ seatMenuId = null; leaveSeat(id); }
+    return;
+  }
+  var dest = e.target.closest("[data-move-to]");
+  if(dest && seatMove){
+    var parts = dest.dataset.moveTo.split(":");
+    movePlayerTo(seatMove.playerId, Number(parts[0]), Number(parts[1]));
+    return;
+  }
+  var pl = e.target.closest("[data-seat-player]");
+  if(pl){
+    var pid = Number(pl.dataset.seatPlayer);
+    if(seatMove){ seatMove = {playerId:pid}; }
+    else seatMenuId = seatMenuId === pid ? null : pid;
+    renderSeats();
+    return;
+  }
   var leaveBtn = e.target.closest("[data-leave-seat]");
   if(leaveBtn){ leaveSeat(Number(leaveBtn.dataset.leaveSeat)); return; }
   var btn = e.target.closest("[data-bust]");
