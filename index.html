@@ -64,8 +64,11 @@
   .cloud-status i{width:7px;height:7px;background:var(--faint);display:inline-block}
   .cloud-status.saved i{background:#69c18a}
   .cloud-status.saving i{background:#e6b84a}
+  .cloud-status.failed{cursor:pointer;color:var(--warn);text-decoration:underline;text-underline-offset:3px;user-select:none}
   .cloud-status.failed i{background:var(--warn)}
-  .cloud-error-detail{margin:0 0 12px;padding:8px 10px;border:1px solid var(--warn);background:rgba(255,80,80,.08);color:var(--warn);font-size:12px;line-height:1.45;overflow-wrap:anywhere;word-break:break-word}
+  .cloud-status.failed:hover,.cloud-error-detail:hover{opacity:.85}
+  .cloud-error-detail{margin:0 0 12px;padding:8px 10px;border:1px solid var(--warn)!important;background:rgba(255,80,80,.08);color:var(--warn);font-size:12px;line-height:1.45;overflow-wrap:anywhere;word-break:break-word;cursor:pointer}
+  .cloud-error-detail::after{content:"（クリックして再読込）";display:inline-block;margin-left:8px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
   .cloud-error-detail[hidden]{display:none}
   .brand-header{height:64px;justify-content:flex-start}
   .brand-header .brand-link{flex:1}
@@ -1053,6 +1056,9 @@ var cloudUser=null;
 var cloudSaveTimer=null;
 var cloudConflictRow=null;
 var cloudSaveInFlight=false;
+var cloudLoadInFlight=false;
+var cloudRetryInFlight=false;
+var cloudStatusMode="";
 var authMode="login";
 
 function dealthConfig(){
@@ -1063,21 +1069,36 @@ function dealthCloudConfigured(){
   return !!(config.url && config.anonKey && window.supabase);
 }
 function setCloudStatus(mode,text,detail){
+  cloudStatusMode=mode||"";
+  var isFailed=mode==="failed";
   var box=$("cloud-status");
   if(box){
     box.className="cloud-status"+(mode?" "+mode:"");
     box.querySelector("span").textContent=text;
-    box.title=detail||text;
-    box.setAttribute("aria-label",detail?text+": "+detail:text);
+    var baseTitle=detail||text;
+    var baseLabel=detail?text+": "+detail:text;
+    box.title=isFailed?baseTitle+"（クリックして再読込）":baseTitle;
+    box.setAttribute("aria-label",isFailed?baseLabel+"（クリックして再読込）":baseLabel);
+    if(isFailed){
+      box.setAttribute("role","button");
+      box.tabIndex=0;
+    }else{
+      box.removeAttribute("role");
+      box.removeAttribute("tabindex");
+    }
   }
   var detailBox=$("cloud-error-detail");
   if(detailBox){
-    if(mode==="failed"&&detail){
+    if(isFailed&&detail){
       var visibleDetail=detail.length>420?detail.slice(0,417)+"...":detail;
       detailBox.textContent=visibleDetail;
+      detailBox.title="クリックしてクラウド再読込";
+      detailBox.tabIndex=0;
       detailBox.hidden=false;
     }else{
       detailBox.textContent="";
+      detailBox.removeAttribute("title");
+      detailBox.removeAttribute("tabindex");
       detailBox.hidden=true;
     }
   }
@@ -1121,11 +1142,13 @@ function currentLocalState(){
   try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"null");}catch(e){return null;}
 }
 function initCloudClient(){
+  if(cloudClient)return true;
   if(!dealthCloudConfigured())return false;
   try{
     cloudClient=window.supabase.createClient(dealthConfig().url,dealthConfig().anonKey,{
       auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}
     });
+    cloudClient.auth.onAuthStateChange(function(){handleLoginState();});
     return true;
   }catch(e){
     setCloudStatus("failed","クラウド設定エラー");
@@ -1153,7 +1176,6 @@ async function useCloudRow(row){
   try{localStorage.setItem(MIGRATION_KEY,"cloud");}catch(e){}
   setMigrationStatus("クラウドデータを使用中");
   setCloudStatus("saved","クラウド同期済み");
-  $("account-conflict").hidden=true;
   renderAll();
   toast("クラウド大会データを読み込みました");
 }
@@ -1184,7 +1206,7 @@ async function saveCloudNow(showComplete){
 }
 function scheduleCloudSave(){
   if(!cloudClient||!cloudUser)return;
-  if(cloudConflictRow)return;
+  if(cloudConflictRow||cloudLoadInFlight)return;
   clearTimeout(cloudSaveTimer);
   cloudSaveTimer=setTimeout(function(){saveCloudNow(false);},900);
 }
@@ -1426,6 +1448,49 @@ function resetTournamentForNewRoom(){
   });
   renderAll();
 }
+async function loadCloudTournament(){
+  if(!cloudClient||!cloudUser)return false;
+  if(cloudLoadInFlight)return false;
+  cloudLoadInFlight=true;
+  clearTimeout(cloudSaveTimer);
+  var targetUserId=cloudUser.id;
+  setCloudStatus("", "クラウド確認中");
+  try{
+    var row=await fetchCloudRow();
+    if(!cloudUser||cloudUser.id!==targetUserId)return false;
+    var localRaw=currentLocalState();
+    if(row){
+      if(localRaw && canonicalState(localRaw)!==canonicalState(row.state)){
+        var useCloud=confirm("クラウドとブラウザに異なる大会データがあります。クラウドデータを読み込みますか？「キャンセル」でローカルをクラウドへ保存します。");
+        if(useCloud)await useCloudRow(row);
+        else await saveCloudNow(true);
+      }else if(localRaw){
+        await useCloudRow(row);
+      }else{
+        await useCloudRow(row);
+      }
+    }else if(localRaw){
+      if(confirm("ブラウザに保存された大会データがあります。クラウドへ移行しますか？")){
+        await saveCloudNow(true);
+      }else{
+        setMigrationStatus("ローカル保存を使用中");
+        setCloudStatus("", "ローカル");
+      }
+    }else{
+      setMigrationStatus("クラウドに大会データを保存できます");
+      setCloudStatus("saved","クラウド準備完了");
+    }
+    return true;
+  }catch(e){
+    if(cloudUser&&cloudUser.id===targetUserId){
+      reportCloudError("tournament load",e,"クラウド読込失敗");
+      toast("クラウドデータの読み込みに失敗しました");
+    }
+    return false;
+  }finally{
+    cloudLoadInFlight=false;
+  }
+}
 async function handleLoginState(){
   var result;
   try{
@@ -1444,40 +1509,28 @@ async function handleLoginState(){
     $("drawer-guest").hidden=true;
     $("drawer-user").hidden=false;
     $("drawer-user-email").textContent=session.user.email||session.user.id;
-    setCloudStatus("", "クラウド確認中");
-    try{
-      var row=await fetchCloudRow();
-      var localRaw=currentLocalState();
-      if(row){
-        if(localRaw && canonicalState(localRaw)!==canonicalState(row.state)){
-          var useCloud=confirm("クラウドとブラウザに異なる大会データがあります。クラウドデータを読み込みますか？「キャンセル」でローカルをクラウドへ保存します。");
-          if(useCloud)await useCloudRow(row);
-          else await saveCloudNow(true);
-        }else if(localRaw){
-          await useCloudRow(row);
-        }else{
-          await useCloudRow(row);
-        }
-      }else if(localRaw){
-        if(confirm("ブラウザに保存された大会データがあります。クラウドへ移行しますか？")){
-          await saveCloudNow(true);
-        }else{
-          setMigrationStatus("ローカル保存を使用中");
-          setCloudStatus("", "ローカル");
-        }
-      }else{
-        setMigrationStatus("クラウドに大会データを保存できます");
-        setCloudStatus("saved","クラウド準備完了");
-      }
-    }catch(e){
-      reportCloudError("tournament load",e,"クラウド読込失敗");
-      toast("クラウドデータの読み込みに失敗しました");
-    }
+    await loadCloudTournament();
   }else{
     cloudUser=null;
     $("drawer-guest").hidden=false;
     $("drawer-user").hidden=true;
     setCloudStatus("", "ローカル");
+  }
+}
+async function retryCloudLoad(){
+  if(cloudStatusMode!=="failed")return false;
+  if(cloudRetryInFlight||cloudLoadInFlight||cloudSaveInFlight)return false;
+  cloudRetryInFlight=true;
+  try{
+    if(!cloudClient&&!initCloudClient())return false;
+    if(cloudUser){
+      return await loadCloudTournament();
+    }
+    setCloudStatus("", "クラウド確認中");
+    await handleLoginState();
+    return cloudStatusMode!=="failed";
+  }finally{
+    cloudRetryInFlight=false;
   }
 }
 async function authSubmit(){
@@ -1505,6 +1558,18 @@ function setAuthMode(mode){
   $("auth-password").autocomplete=mode==="login"?"current-password":"new-password";
 }
 function bindAccountUI(){
+  ["cloud-status","cloud-error-detail"].forEach(function(id){
+    var el=$(id);
+    if(!el)return;
+    el.addEventListener("click",function(){retryCloudLoad();});
+    el.addEventListener("keydown",function(e){
+      if(cloudStatusMode!=="failed")return;
+      if(e.key==="Enter"||e.key===" "){
+        e.preventDefault();
+        retryCloudLoad();
+      }
+    });
+  });
   if($("auth-login-tab"))$("auth-login-tab").addEventListener("click",function(){setAuthMode("login");});
   if($("auth-signup-tab"))$("auth-signup-tab").addEventListener("click",function(){setAuthMode("signup");});
   if($("auth-submit"))$("auth-submit").addEventListener("click",authSubmit);
@@ -1546,12 +1611,12 @@ function bindAccountUI(){
 
 async function initAccount(){
   bindAccountUI();
-  if(!initCloudClient()){
+  if(!dealthCloudConfigured()){
     setCloudStatus("", "ローカル");
     setMigrationStatus("クラウド設定待ち / ローカル保存中");
     return;
   }
-  cloudClient.auth.onAuthStateChange(function(){handleLoginState();});
+  if(!initCloudClient())return;
   await handleLoginState();
 }
 
