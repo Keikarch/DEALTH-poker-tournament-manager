@@ -892,6 +892,33 @@ function defaultState(){
 }
 var state = load();
 
+/* 保存データの数値欄は、画面に出す前に必ず数値へそろえる */
+function wholeNumber(value, min, fallback){
+  var n = Number(value);
+  return Number.isSafeInteger(n) && n >= min ? n : fallback;
+}
+function normalizePlayerIds(players){
+  var used = {}, next = 1;
+  players.forEach(function(p){
+    p.id = wholeNumber(p.id, 1, 0);
+    if(used[p.id]) p.id = 0;
+    if(p.id){ used[p.id] = true; next = Math.max(next, p.id + 1); }
+  });
+  players.forEach(function(p){ if(!p.id) p.id = next++; });
+}
+function normalizeTables(tables, players){
+  var known = {};
+  players.forEach(function(p){ known[p.id] = true; });
+  return (Array.isArray(tables) ? tables : []).map(function(table){
+    return (Array.isArray(table) ? table : []).filter(function(s){
+      if(!s) return false;
+      s.playerId = wholeNumber(s.playerId, 1, 0);
+      s.seat = wholeNumber(s.seat, 1, 0);
+      return known[s.playerId] && s.seat;
+    });
+  });
+}
+
 function load(){
   try{
     var raw = localStorage.getItem(STORAGE_KEY);
@@ -916,20 +943,27 @@ function load(){
     if(typeof parsed.payout.paidManual !== "boolean") parsed.payout.paidManual = false;
     if(typeof parsed.payout.percentsManual !== "boolean") parsed.payout.percentsManual = false;
     if(!Array.isArray(parsed.payout.percents)) parsed.payout.percents = [];
+    parsed.payout.percents = parsed.payout.percents.map(function(pct){
+      var n = Number(pct);
+      return Number.isFinite(n) ? n : 0;
+    });
     parsed.payout.paidPlaces = Math.max(1, Number(parsed.payout.paidPlaces)||1);
     parsed.payout.roundUnit = Math.max(1, Number(parsed.payout.roundUnit)||1);
     /* 旧データ移行: 通し番号がなければ並び順に振る。名前はそのまま残す */
     var maxNo = 0;
+    normalizePlayerIds(parsed.players);
+    parsed.tables = normalizeTables(parsed.tables, parsed.players);
     parsed.players.forEach(function(p, i){
-      if(!p.no) p.no = i + 1;
+      p.no = wholeNumber(p.no, 1, i + 1);
       if(p.no > maxNo) maxNo = p.no;
       if(typeof p.name !== "string") p.name = "";
-      if(!p.rebuys) p.rebuys = 0;
-      if(!p.addons) p.addons = 0;
-      if(!p.busts) p.busts = p.busted ? 1 : 0;
+      p.rebuys = wholeNumber(p.rebuys, 0, 0);
+      p.addons = wholeNumber(p.addons, 0, 0);
+      p.busts = wholeNumber(p.busts, 0, 0) || (p.busted ? 1 : 0);
       /* 番号そのものが名前に入っていたら未命名として扱う */
       if(p.name.trim() === String(p.no)) p.name = "";
     });
+    parsed.nextNo = wholeNumber(parsed.nextNo, 1, 0);
     if(!parsed.nextNo || parsed.nextNo <= maxNo) parsed.nextNo = maxNo + 1;
     /* 旧ペイアウト移行: 参加費×エントリー数（または直接指定）を賞金総額に引き継ぐ */
     if(!parsed.payout || typeof parsed.payout !== "object") parsed.payout = base.payout;
@@ -1032,7 +1066,7 @@ function load(){
       var seen = {}, out = [];
       (ids || []).forEach(function(id){
         if(validId[id] && !seen[id] && (!allowed || allowed[id])){
-          seen[id] = true; out.push(id);
+          seen[id] = true; out.push(Number(id));
         }
       });
       return out;
@@ -1174,7 +1208,9 @@ function initCloudClient(){
   if(!dealthCloudConfigured())return false;
   try{
     cloudClient=window.supabase.createClient(dealthConfig().url,dealthConfig().anonKey,{
-      auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}
+      auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,
+        /* この端末で始めたログインだけをURLから受け付ける */
+        flowType:"pkce"}
     });
     cloudClient.auth.onAuthStateChange(function(){handleLoginState();});
     return true;
@@ -2300,10 +2336,10 @@ function renderNewTablePanel(){
       var p = playerById(s.playerId);
       var checked = !!moverSelection[p.id];
       return '<label class="mover-row' + (checked ? " selected" : "") + '">' +
-        '<input type="checkbox" class="mover-check" data-mover="' + p.id + '"' +
+        '<input type="checkbox" class="mover-check" data-mover="' + esc(p.id) + '"' +
         (checked ? " checked" : "") +
         ' aria-label="' + esc(displayName(p)) + 'を新しいテーブルに移動" />' +
-        '<span class="seat">Seat ' + s.seat + '</span>' +
+        '<span class="seat">Seat ' + esc(s.seat) + '</span>' +
         '<span class="name">' + esc(displayName(p)) + '</span></label>';
     }).join("");
     return '<div class="mover-group" role="group" aria-label="Table ' + (ti+1) + '">' +
@@ -3005,46 +3041,46 @@ function renderPlayers(){
   box.innerHTML = '<ul class="players">' + state.players.map(function(p){
     var seat = seatOf(p.id);
     var seatTag = seat
-      ? '<span class="tag seat-tag">' + (seat.ti + 1) + '-' + seat.entry.seat + '</span>'
+      ? '<span class="tag seat-tag">' + (seat.ti + 1) + '-' + esc(seat.entry.seat) + '</span>'
       : '';
     var nameCell;
     if(p.id === editingId){
-      nameCell = '<input class="name-input" data-name-input="' + p.id + '" type="text" ' +
-        'value="' + esc(p.name) + '" placeholder="' + p.no + '" autocomplete="off" ' +
-        'enterkeyhint="done" aria-label="' + p.no + '番の名前" />' +
-        '<button class="mini" data-save-name="' + p.id + '">保存</button>';
+      nameCell = '<input class="name-input" data-name-input="' + esc(p.id) + '" type="text" ' +
+        'value="' + esc(p.name) + '" placeholder="' + esc(p.no) + '" autocomplete="off" ' +
+        'enterkeyhint="done" aria-label="' + esc(p.no) + '番の名前" />' +
+        '<button class="mini" data-save-name="' + esc(p.id) + '">保存</button>';
     }else{
-      nameCell = '<button class="name' + (p.name ? "" : " unnamed") + '" data-edit-name="' + p.id + '" ' +
+      nameCell = '<button class="name' + (p.name ? "" : " unnamed") + '" data-edit-name="' + esc(p.id) + '" ' +
         'aria-label="' + esc(displayName(p)) + 'の名前を編集">' + esc(displayName(p)) + '</button>';
     }
     var actions;
     if(p.busted){
       /* 飛んだ人はREBUYと削除のみ（ADD-ON・BUST・離席の表示や離席ボタンは出さない） */
-      actions = (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
-        '<button class="mini" data-bust="' + p.id + '"' +
+      actions = (p.rebuys ? '<span class="tag">REBUY ×' + esc(p.rebuys) + '</span>' : '') +
+        '<button class="mini" data-bust="' + esc(p.id) + '"' +
         ((closed || p.id === lastOneId) ? " disabled" : "") + '>REBUY</button>' +
-        '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
+        '<button class="mini ghost" data-remove="' + esc(p.id) + '"' + (closed ? " disabled" : "") +
         ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button>';
     }else if(!seat){
       /* 未配席の参加者は配席と削除のみ（ADD-ON・BUSTは表示しない） */
-      actions = (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
-        '<button class="mini" data-assign-seat="' + p.id + '"' +
+      actions = (p.rebuys ? '<span class="tag">REBUY ×' + esc(p.rebuys) + '</span>' : '') +
+        '<button class="mini" data-assign-seat="' + esc(p.id) + '"' +
         (!hasFreeSeat ? " disabled" : "") + '>配席</button>' +
-        '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
+        '<button class="mini ghost" data-remove="' + esc(p.id) + '"' + (closed ? " disabled" : "") +
         ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button>';
     }else{
-      actions = '<button class="mini' + (p.addons ? "" : " ghost") + '" data-addon="' + p.id + '" ' +
+      actions = '<button class="mini' + (p.addons ? "" : " ghost") + '" data-addon="' + esc(p.id) + '" ' +
         (!addonWindowOpen() ? " disabled" : "") +
-        ' aria-label="' + esc(displayName(p)) + 'にADD-ON（現在' + (p.addons||0) + '回）">ADD-ON' +
-        (p.addons ? ' ×' + p.addons : '') + '</button>' +
-        (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
-        '<button class="mini ghost" data-bust="' + p.id + '"' +
+        ' aria-label="' + esc(displayName(p)) + 'にADD-ON（現在' + esc(p.addons||0) + '回）">ADD-ON' +
+        (p.addons ? ' ×' + esc(p.addons) : '') + '</button>' +
+        (p.rebuys ? '<span class="tag">REBUY ×' + esc(p.rebuys) + '</span>' : '') +
+        '<button class="mini ghost" data-bust="' + esc(p.id) + '"' +
         (p.id === lastOneId ? " disabled" : "") + '>BUST</button>' +
-        '<button class="mini ghost" data-remove="' + p.id + '"' + (closed ? " disabled" : "") +
+        '<button class="mini ghost" data-remove="' + esc(p.id) + '"' + (closed ? " disabled" : "") +
         ' aria-label="' + esc(displayName(p)) + 'を削除">削除</button>';
     }
     return '<li class="' + (p.busted?"busted":"") + '">' +
-      '<span class="no">' + p.no + '</span>' +
+      '<span class="no">' + esc(p.no) + '</span>' +
       nameCell + seatTag + actions + '</li>';
   }).join("") + "</ul>";
 }
@@ -3107,9 +3143,9 @@ function renderSeats(){
     ? '<div class="unseated"><b>離席・席なし（BUST ' + unseatedBusted.length + '人）</b>' +
       unseatedBusted.map(function(p){
         return '<div class="unseated-row"><span class="name">' + esc(displayName(p)) + '</span>' +
-          (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
+          (p.rebuys ? '<span class="tag">REBUY ×' + esc(p.rebuys) + '</span>' : '') +
           '<span class="tag">BUST・離席</span>' +
-          '<button class="mini" data-bust="' + p.id + '"' +
+          '<button class="mini" data-bust="' + esc(p.id) + '"' +
           (entryClosed() ? " disabled" : "") + '>REBUY</button></div>';
       }).join("") + '</div>'
     : "";
@@ -3210,7 +3246,7 @@ function renderOvalTable(table, ti){
       cls += " taken" + (p.busted ? " busted" : "");
       if(seatMove && seatMove.playerId === p.id) cls += " picked";
       else if(!seatMove && seatMenuId === p.id) cls += " menu-open";
-      attr = ' data-seat-player="' + p.id + '"';
+      attr = ' data-seat-player="' + esc(p.id) + '"';
     }else{
       cls += " empty";
       if(seatMove){ cls += " target"; attr = ' data-move-to="' + ti + ':' + k + '"'; }
@@ -3244,10 +3280,10 @@ function seatMenuHtml(p, ti, seatNo){
   var closed = entryClosed();
   var bustDisabled = (closed && p.busted) || p.id === winnerId();
   return '<div class="seat-menu">' +
-    '<div class="seat-menu-name"><span class="tag seat-tag">' + (ti + 1) + '-' + seatNo + '</span>' +
+    '<div class="seat-menu-name"><span class="tag seat-tag">' + (ti + 1) + '-' + esc(seatNo) + '</span>' +
     esc(displayName(p)) +
-    (p.busted ? '<span class="tag">BUST</span>' : '') + (p.rebuys ? '<span class="tag">REBUY ×' + p.rebuys + '</span>' : '') +
-    (p.addons ? '<span class="tag">ADD-ON ×' + p.addons + '</span>' : '') + '</div>' +
+    (p.busted ? '<span class="tag">BUST</span>' : '') + (p.rebuys ? '<span class="tag">REBUY ×' + esc(p.rebuys) + '</span>' : '') +
+    (p.addons ? '<span class="tag">ADD-ON ×' + esc(p.addons) + '</span>' : '') + '</div>' +
     '<div class="seat-menu-btns">' +
     '<button data-sm="move">席移動</button>' +
     '<button data-sm="bust"' + (bustDisabled ? ' disabled' : '') + '>' + (p.busted ? 'REBUY' : 'BUST') + '</button>' +
@@ -3290,7 +3326,7 @@ function renderPayout(){
   }else{
     var rows = po.percents.map(function(pct,i){
       return '<tr><td>' + (i+1) + '位</td>' +
-        '<td><input type="number" inputmode="decimal" min="0" step="0.1" value="' + pct +
+        '<td><input type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(pct) +
         '" data-pct="' + i + '" aria-label="' + (i+1) + '位の割合（%）" /></td>' +
         '<td>' + yen(amounts[i]||0) + '</td></tr>';
     }).join("");
@@ -3341,7 +3377,7 @@ function renderResults(){
   $("results-candidates").innerHTML = left.length > 1
     ? left.map(function(id){
         var p = playerById(id);
-        return '<button data-place="' + id + '">' + esc(p ? displayName(p) : "?") + '</button>';
+        return '<button data-place="' + esc(id) + '">' + esc(p ? displayName(p) : "?") + '</button>';
       }).join("")
     : '<div class="empty" style="flex:1">' +
       (winner != null ? "優勝 " + esc(displayName(playerById(winner)))
