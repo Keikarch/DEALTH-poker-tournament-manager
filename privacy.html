@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<meta name="description" content="DEALTHにおける個人情報・利用者情報の取扱いについて" />
+<title>プライバシーポリシー | DEALTH</title>
+<style>
+  :root{color-scheme:dark;--bg:#050505;--panel:#151515;--ink:#fff;--dim:#c3c3c3;--line:#555;--accent:#b8d7ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"Segoe UI",sans-serif}
+  a{color:var(--accent);text-underline-offset:3px}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  .wrap{max-width:900px;margin:0 auto;padding:16px 18px 56px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0 22px;border-bottom:1px solid var(--line)}
+  header a{color:var(--ink)}
+  header img{display:block;width:min(220px,55vw);height:56px;object-fit:contain;object-position:left center}
+  h1{font-size:clamp(25px,5vw,36px);line-height:1.3;margin:26px 0 8px}
+  h2{font-size:21px;margin:32px 0 10px;padding-top:12px;border-top:1px solid var(--line)}
+  h3{font-size:17px;margin:20px 0 6px}
+  p{margin:8px 0 12px}
+  li{margin:5px 0}
+  .muted{color:var(--dim);font-size:13px}
+  .notice,.operator-action{padding:14px 16px;margin:18px 0;background:var(--panel);border:1px solid #a78235}
+  .notice strong,.operator-action strong{color:#ffe09a}
+  table{width:100%;border-collapse:collapse;margin:12px 0}
+  th,td{padding:10px;text-align:left;vertical-align:top;border:1px solid var(--line)}
+  th{background:#1b1b1b}
+  .table-wrap{overflow-x:auto}
+  .footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line)}
+  @media(max-width:600px){body{font-size:15px}.wrap{padding:12px 14px 40px}th,td{min-width:150px;padding:8px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a href="./" aria-label="DEALTH ホームへ"><img src="dealth-logo.svg" alt="DEALTH" /></a>
+    <a href="terms.html">利用規約</a>
+  </header>
+  <main>
+    <h1>プライバシーポリシー</h1>
+    <p class="muted">公開前確認版。制定日: [制定日を記入] / 最終更新日: [最終更新日を記入]</p>
+    <div class="notice" role="note">
+      <strong>公開前に要確認・置換:</strong>
+      このページには運営者情報や、外部サービスの実際の設定・保存期間など、リポジトリのコードから確認できない事項があります。下記の「運営者による確認事項」を埋め、実際の公開環境と照合してから公開してください。
+    </div>
+
+    <p>DEALTH（以下「本サービス」）における個人情報および利用者に関する情報の取扱いについて説明します。本サービスは大会運営用のタイマー・参加者・席・順位等を管理するWebアプリです。大会名や参加者名など、利用者が入力する情報を含むことがあります。</p>
+
+    <h2>1. 運営者とお問い合わせ先</h2>
+    <p>個人情報取扱事業者: <strong>[事業者の正式名称を記入]</strong><br />
+    住所・代表者等の公表事項: <strong>[適用法令を確認のうえ記入]</strong><br />
+    個人情報に関するお問い合わせ窓口: <strong>[連絡先または問い合わせ方法を記入]</strong></p>
+    <p>お問い合わせフォーム: <a href="https://forms.gle/n3payWGxZBRZfARj8">お問い合わせ（Google フォーム）</a></p>
+    <p>このフォームはお問い合わせの連絡手段です。個人情報取扱事業者の名称、住所、代表者等の公表事項に代わるものではありません。</p>
+    <p>個人情報の開示、訂正、利用停止等の請求方法、本人確認方法および手数料の有無は、運営者が実際の運用に合わせてここに明記します。</p>
+
+    <h2>2. 取り扱う情報と利用目的</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>情報</th><th>取得・保存される場面</th><th>利用目的</th></tr></thead>
+        <tbody>
+          <tr><td>メールアドレス、認証用ユーザー識別子、認証状態</td><td>メールアドレス／パスワード登録・ログイン、Google認証、パスワードリセット時。認証はSupabaseを通じて行います。</td><td>本人認証、アカウント管理、ログイン・パスワード再設定への対応。</td></tr>
+          <tr><td>利用者が入力・作成する大会データ（大会名、参加者名、席、順位、ストラクチャー、タイマー状態、賞金額等）</td><td>ブラウザのローカル保存、またはログイン後のSupabaseクラウド保存・大会履歴。</td><td>大会運営機能の提供、利用者自身の保存・読み込み・同期。</td></tr>
+          <tr><td>子タイマー向けの大会スナップショット（大会名、参加者名、席、順位、タイマー状態等）</td><td>親画面を開くと起動時に圧縮・AES-GCM暗号化し、プロトコルv3の一意ID・単調増加番号・生成時刻・IVおよびECDSA署名を付け、以後約10秒ごとおよび大会データ変更時にSupabase Edge Function経由でntfy.shへ送信します。ntfy.shへは`Cache: no`を指定します。受信側ブラウザで復号・署名検証後に表示し、ブラウザには暗号化済みスナップショットを保存します。</td><td>大会タイマーと参加者情報を共有URLから表示する機能の提供。</td></tr>
+          <tr><td>お問い合わせ情報（フォームに入力されたメールアドレス、問い合わせ種別・内容等）</td><td>利用者が上記のGoogleフォームを送信した場合。</td><td>問い合わせへの回答・対応。フォームの実際の入力項目と設定は運営者が確認します。</td></tr>
+          <tr><td>接続に伴う情報（IPアドレス等のネットワーク情報、ブラウザ等のリクエスト情報）</td><td>Webホスティング、CDN、認証、クラウド保存、外部同期等のサービスへのアクセス時。</td><td>通信、ページ表示、認証、サービス提供および各提供者のセキュリティ対応。各提供者が実際に取得・保存する項目と期間は要確認です。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>本サービスのソースコード上、広告配信・アクセス解析タグは確認できません。ただし、公開先や各外部サービスの設定・ログまで含めて広告・解析等が存在しないことを確認したものではありません。</p>
+
+    <h2>3. ブラウザ内保存とクラウド保存</h2>
+    <ul>
+      <li>未登録の利用でも、大会情報・大会履歴・子タイマーの受信データを利用者のブラウザ内に保存します。ブラウザのサイトデータを削除すると、保存した情報が失われることがあります。</li>
+      <li>親画面の同期設定（独立した暗号学的乱数で生成するランダムルームID・AES復号鍵、ECDSA署名用秘密鍵、単調増加番号）は親ブラウザーのlocalStorageに保存します。子画面が保存する同期スナップショットは暗号化済みですが、共有URLの完全なURLを持つ人はAES鍵で復号できます。</li>
+      <li>Supabaseの認証クライアントはログイン状態をブラウザに保持する設定です。認証セッション情報もブラウザ内に保存されます。</li>
+      <li>ログイン中にクラウド保存を利用すると、大会状態や履歴をSupabaseのデータベースに保存します。コード上は大会データと履歴の双方にRLSと本人のユーザーIDに基づくポリシーを設定していますが、公開環境での適用状況や追加設定は運営者が確認します。</li>
+      <li>アカウント削除機能はSupabase認証アカウントを削除します。リポジトリのSQLでは大会データ・履歴のユーザーID外部キーにON DELETE CASCADEを定義しており、アカウント削除の成功に伴う削除を想定しています。実際のSupabase環境で同じ制約が適用済みかは運営者が確認してください。削除要求の応答が失敗・不明な場合、画面は完了扱いにしません。ブラウザ内データや外部サービスの送信済みデータ・バックアップまでは削除しません。</li>
+    </ul>
+
+    <h2>4. 外部サービスへの送信・提供</h2>
+    <p>本サービスは以下の外部サービスをコード上で利用します。通信時にネットワーク情報等が送信されるほか、機能に応じて下表の情報を送信します。各提供者の規約・プライバシー情報も確認してください。電気通信事業法の外部送信規律が適用されるかは、運営主体・サービスの提供形態等を確認して判断します。</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>送信先・機能</th><th>送信される情報・目的</th><th>要確認事項</th></tr></thead>
+        <tbody>
+          <tr><td>Supabase（認証・クラウド保存・同期中継）</td><td>登録・認証に必要な情報、利用者がクラウド保存する大会データ・履歴、および同期中継に必要なランダムルームID・公開署名鍵・暗号化済みスナップショット。同期中継機能はAES復号鍵を受け取らず、スナップショット本文を復号できません。</td><td>実際のプロジェクトリージョン、認証メール送信経路、Edge Functionのログ・バックアップ・削除後の保存期間、委託先を確認してください。</td></tr>
+          <tr><td>Google（Googleログイン）</td><td>利用者がGoogleログインを選んだ場合の認証情報。認証連携に使用。</td><td>実際のOAuthスコープ、連携属性、Google側の処理を確認してください。</td></tr>
+          <tr><td>Google Forms（お問い合わせ。利用者がフォームを送信した場合）</td><td>フォームに入力されたメールアドレス、問い合わせ種別・内容等。問い合わせ対応に使用。</td><td>フォーム上では問い合わせ先説明、返信に時間がかかる場合がある旨、メール・問い合わせ種別・内容の入力欄を確認できます。運営者の識別情報、データの保存期間・アクセス範囲等はフォーム表示から確認できないため、実設定とGoogleの取扱いを確認してください。</td></tr>
+          <tr><td>ntfy.sh（子タイマー同期）</td><td>Supabase中継機能から、圧縮後にAES-GCM暗号化・ECDSA署名したスナップショットを`Cache: no`指定で送信し、子画面がトピックを購読します。大会名・参加者名等の本文はntfy.shへ平文送信しません。ntfy.shにはランダムなトピック名、暗号文、送信時刻等が伝わります。トピックは公開購読可能で、共有URLの完全なURLを持つ人は鍵を使って復号できます。</td><td>ntfy.shの公開資料では、`Cache: no`のメッセージはサーバーキャッシュに保存されず、購読側の再接続時にも再配信されないと案内しています。切断中に見逃した場合は親画面の起動時送信・約10秒ごとの再送で同期復旧を図ります。ログ・メタデータ、国外取扱い・保存設定は運営者が再確認してください。妨害・大量送信のリスクも残ります。</td></tr>
+          <tr><td>Google Fonts、jsDelivr（外部配信）</td><td>フォント、QRコードライブラリ、Supabase JavaScriptライブラリを読み込むため、利用者のブラウザから各配信元へ接続します。</td><td>配信元のリクエストログ等の実際の取扱いを確認してください。</td></tr>
+          <tr><td>GitHub Pages（同ホスティングを使う場合）</td><td>静的ページの配信。</td><td>リポジトリにはGitHub Pagesの設定手順がありますが、実際の公開先設定を確認してください。GitHubの公開資料によれば、GitHub Pages訪問者のIPアドレスはセキュリティ目的でログ記録・保存されます。</td></tr>
+          <tr><td>X（利用者が共有操作を行う場合）</td><td>順位共有ボタンを押した場合に限り、共有用テキストを含む投稿作成画面を開きます。コード上で自動投稿はしません。</td><td>Xの規約・プライバシーポリシーはXで確認してください。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Supabaseのデータ保存先はプロジェクトで選択したリージョンに依存しますが、このリポジトリから実リージョンは確認できません。Google、GitHub、ntfy.shその他の保存場所や国外移転の有無も、公開前に実設定・各提供者の資料で確認します。ソースコードにはResend連携は確認できませんが、Supabase側で別のメール配信サービスを設定している場合はその送信先・処理内容も追記してください。CloudflareのDNS・プロキシ利用もリポジトリだけでは確認できません。</p>
+
+    <h2>5. 子タイマーの公開範囲</h2>
+    <p>親画面は大会スナップショットをgzip圧縮してAES-GCMで暗号化し、ECDSA署名を付けたうえで、起動時・約10秒ごと・大会データ変更時にSupabase Edge Functionを経由してntfy.shへ送ります。AES鍵とルームIDは別々の暗号学的乱数から生成されます。各メッセージは新しい96-bitランダムIV、一意ID、単調増加番号、生成時刻を持ちます。復号鍵は共有URLのフラグメント（#以降）に含まれ、HTTPリクエストや通常のHTTPアクセスログには送信されません。親画面は`strict-origin` Referrer Policyを設定し、外部リクエストのRefererにページパスやフラグメントを含めません。ソースコード上、アプリは完全な共有URLをconsole等へ出力しません。ただしブラウザー履歴、ブックマーク、クリップボード、スクリーンショットや第三者との共有に完全なURLが残る可能性があるため、URL全体を信頼できる人にだけ共有してください。</p>
+    <p>AES-GCMは本文を秘匿し、認証タグで暗号文の改ざんを検知します。ただし、共有URLを持つすべての閲覧者もAES鍵を持つため、AES-GCMだけでは「親画面から送られた」という送信者本人性を証明できず、閲覧者が別の有効な暗号文を作成できます。このため、親画面だけが保持するECDSA秘密鍵で署名し、中継と受信側はECDSA署名を検証します。共有鍵の漏えいは閲覧を許しますが、署名秘密鍵まで漏えいしない限り受信側で親になりすました署名を作ることはできません。親ブラウザーの侵害、ブラウザー内の秘密鍵、完全な共有URLの漏えいはこの保護の対象外です。子画面は暗号文を復号した後、署名、厳密なメッセージ形式、一意ID、順序、鮮度を検証します。</p>
+    <p>ntfy.shへの送信には`Cache: no`を指定します。提供者の公式資料では、この指定をしたメッセージはキャッシュに保存されず、再接続時の再配信やpoll取得もできません。そのため、子画面は見逃したメッセージをキャッシュから復旧できませんが、親画面は起動時と約10秒ごとに最新状態を再送し、再接続後の次の送信で同期を復旧します。実際の配信設定は運営者が確認してください。トピック・送信時刻・通信元等のメタデータ、公開中継機能の妨害リスクは残ります。</p>
+    <p>この方式は旧形式・プロトコルv2・平文スナップショットを受け付けません。旧リンクは親画面から新しいURLを作り直して再共有し、子画面を新しいURLで開き直す必要があります。旧版コードは平文送信を試みていましたが、ntfy.shが外部Webページからのpublishをブロックするため、実際の配信成功は確認できていません。成功していた場合の旧トピック平文メッセージや、ブラウザーに保存済みの旧形式データはこの更新・ルーム変更によって削除されません。</p>
+
+    <h2>6. 保存期間と削除</h2>
+    <p>本サービスのソースコードに、ローカル保存データやSupabaseデータの一律の保存期限は設定されていません。利用者はブラウザ内のデータをブラウザ設定から削除でき、クラウドデータとアカウントはアプリ内のアカウント削除操作から削除を要求できます。ntfy.shの公開資料（確認日: 2026年12月21日）では、標準メッセージキャッシュ12時間、サーバーログは最大60日、データベースバックアップは最大14日と案内されています。新しい同期メッセージは`Cache: no`を指定しキャッシュ保存を避ける設計ですが、旧メッセージや提供者側のログ・メタデータは別です。実環境でヘッダーが適用されることは公開前に確認してください。ログにはIPアドレス、時刻、リクエストURL（トピック・クエリを含む）、応答状態、ユーザーエージェント等が含まれ得ますが、公開資料ではリクエスト本文のメッセージテキストはログに記録しないとされています。標準キャッシュを無効化しても、通信メタデータやログはなくなりません。旧版コードは同期本文の平文送信を試みていましたが、ntfy.shが外部Webページからのpublishをブロックするため、当時の実際の配信成功は確認できていません。成功していた場合は旧形式平文メッセージがキャッシュ・バックアップに残存する可能性があり、ルーム変更で削除されません。Supabase等の実際のログ・保持期間は運営者が確認します。</p>
+
+    <h2>7. 安全管理</h2>
+    <p>本サービスはSupabaseのユーザー別RLSポリシーをコードに定義しています。一方で、運用上のアクセス権限、管理者認証、監視・ログ確認、脆弱性対応、バックアップ、事故対応等の具体的な運用措置は、このリポジトリから確認できません。実際に講じる措置を確認し、運営者が実施していない対策を本ページで約束しないようにしてください。</p>
+
+    <h2>8. 法令・ガイドラインと改正状況</h2>
+    <p>運営者は適用される法令等に従って情報を取り扱います。個人情報保護法に関する現行の個人情報保護委員会ガイドラインを確認し、利用目的、本人の権利、委託先・外国移転、安全管理等について、実際の運用に即した説明を整備します。</p>
+    <p>個人情報保護委員会の公表情報によると、2026年改正法は成立・公布されています。一方、同委員会は施行に向けた政令・規則・ガイドライン等の整備を進めています。成立・公布済みであることと、個々の改正規定が現に適用されていることは区別し、このページでは各規定の施行日や具体的な義務を断定しません。公開時および改正施行前に、施行期日を含む最新の官公庁資料を再確認してください。</p>
+
+    <h2>9. 本ポリシーの変更</h2>
+    <p>サービスの変更、法令・ガイドラインの改正その他必要に応じて本ポリシーを更新します。変更の効力発生日および利用者への告知方法は、運営者が実際の運用に合わせて記入します: <strong>[告知方法を記入]</strong>。</p>
+
+    <section class="operator-action">
+      <strong>運営者による確認事項（公開前にすべて対応）</strong>
+      <ul>
+        <li>事業者の正式名称・住所・代表者等の公表事項、連絡先、開示等請求の手続と本人確認方法を確定する。</li>
+        <li>実際のホスティング先、Supabaseリージョン・メール認証設定、OAuthスコープ、外部委託先、各サービスのログ／バックアップ／削除後の保持期間を確認する。Resend等を使う場合は実際の設定に基づいて追加する。</li>
+        <li>お問い合わせフォームの管理者、実際の入力必須項目、回答・転送先、アクセス権限、保存・削除期間を確認し、フォームと本ポリシーの説明を一致させる。</li>
+        <li>publish-timer-snapshot Edge Functionをデプロイし、署名検証・CORS・濫用対策・ログ設定を確認する。この機能は同期ユーザー認証を要求しない公開中継口です。コードは署名・形式・時刻を検証しますが、運営者は公開エンドポイントの濫用・利用制限を継続確認する。</li>
+        <li>ntfy.sh公開トピックに暗号文とメタデータが送られる仕組み、過去の旧トピック平文が削除されないこと、参加者への告知・データ最小化が十分か、国外取扱い・委託・外部送信規律の適用を専門家と確認する。</li>
+        <li>GitHub Pagesが実際に有効か、CloudflareのDNS・プロキシを使用しているかを各管理画面で確認し、本ポリシーのホスティング説明を確定する。</li>
+        <li>公開ページのアクセス解析・広告・同意管理・Cookie等を本番設定も含めて確認し、コードの記載を更新する。</li>
+        <li>日本以外から利用できる状態にする場合、対象国・地域の法令と移転要件を別途確認する。</li>
+        <li>公表日・改定日を記入し、個人情報保護委員会の改正法ページと外部送信規律資料を公開直前に再確認する。</li>
+      </ul>
+      <p class="muted">法的な適用判断や文面の有効性を保証するものではありません。公開前に、実際の運営者・サービス構成に詳しい専門家へ確認してください。</p>
+    </section>
+
+    <h2>参考にした公的・提供者資料</h2>
+    <ul>
+      <li><a href="https://www.ppc.go.jp/files/pdf/260614_guidelines01.pdf">個人情報保護委員会「個人情報の保護に関する法律についてのガイドライン（通則編）」</a></li>
+      <li><a href="https://www.ppc.go.jp/personalinfo/legal/r8kaiseihogohou/">個人情報保護委員会「令和8年 改正個人情報保護法について」</a></li>
+      <li><a href="https://www.soumu.go.jp/main_sosiki/joho_tsusin/d_syohi/gaibusoushin_kiritsu_00001.html">総務省「外部送信規律」法令・ガイドライン・手引き</a></li>
+      <li><a href="https://supabase.com/docs/guides/platform/regions">Supabase「Available regions」</a></li>
+      <li><a href="https://supabase.com/docs/reference/javascript/auth-admin-deleteuser">Supabase「auth.admin.deleteUser」</a></li>
+      <li><a href="https://ntfy.sh/docs/publish/">ntfy「Publishing」</a></li>
+      <li><a href="https://ntfy.sh/docs/subscribe/api/">ntfy「Subscribe via API」</a></li>
+      <li><a href="https://ntfy.sh/docs/privacy/">ntfy「Privacy」</a></li>
+      <li><a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages「What is GitHub Pages?」</a></li>
+    </ul>
+  </main>
+  <footer class="footer"><a href="./">DEALTH ホームへ戻る</a> ・ <a href="terms.html">利用規約</a></footer>
+</div>
+</body>
+</html>
