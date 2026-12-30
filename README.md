@@ -43,7 +43,7 @@
 大会ごとに独立した暗号学的乱数でルームID・AES鍵を生成し、同期スナップショットをgzip圧縮・AES-GCM暗号化してECDSA署名付きでSupabase Edge Function経由のSupabase Realtime Broadcastへ送ります。各メッセージには一意ID、単調増加番号、生成時刻、毎回新しい96-bit IVを含み、受信側で署名・認証・形式・順序・鮮度を検証します。
 
 ```text
-https://poker.mokusei.date/?room=<ランダムルームID>&pk=<公開署名鍵>&sync=3#key=<復号鍵>
+https://dealth.mokusei.date/?room=<ランダムルームID>&pk=<公開署名鍵>&sync=3#key=<復号鍵>
 ```
 
 復号鍵はURLフラグメントにあり、ブラウザーからSupabaseへのHTTPリクエストやWebSocket通信には送られません。フラグメントは通常のHTTPアクセスログにも含まれませんが、完全なURLはブラウザー履歴、コピーしたリンク、画面撮影等に残ることがあるため、URL全体をログへ出力せず、信頼できる参加者だけに共有してください。AES-GCMは本文の秘匿と改ざん検知を行いますが、URLを持つ閲覧者もAES鍵を持つため暗号文を作成できます。親画面だけが保持するECDSA秘密鍵の署名を併用し、受信側は署名を検証して親の送信者性を確認します。Realtime BroadcastのREST送信はデータベースに永続化されない一時配信のため、子画面が見逃した送信は親画面の起動時送信と約10秒ごとの再送で復旧します。トピック・送信時刻・通信メタデータ、妨害リスクは残ります。
@@ -82,7 +82,7 @@ python -m http.server 8080
 3. Authentication → ProvidersでGoogleを有効にし、リダイレクトURLに以下を登録します。
 
 ```text
-https://poker.mokusei.date/
+https://dealth.mokusei.date/
 http://localhost:8080/
 ```
 

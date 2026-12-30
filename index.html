@@ -2,6 +2,17 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8" />
+<script>
+  /* 平文HTTPで開かれたら、すぐHTTPSへ移る（本来はCloudflareの「Always Use HTTPS」で転送する。
+     こちらは設定が外れた場合の保険）。ローカル開発（localhost）はそのまま。 */
+  if(location.protocol==="http:"&&!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)){
+    location.replace("https://"+location.host+location.pathname+location.search+location.hash);
+  }
+</script>
+<!-- 読み込み・通信できる先を限定する。Supabaseのプロジェクトを変えたら connect-src も
+     supabase-config.js と同じURLに合わせること。インラインのscriptがあるため 'unsafe-inline' は残す
+     （JavaScriptを別ファイルに分けたら外す: #27）。frame-ancestors はmetaでは効かないためCloudflareのヘッダで付ける。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://ekdqggmmiyvzsraseyuw.supabase.co wss://ekdqggmmiyvzsraseyuw.supabase.co; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <meta name="referrer" content="strict-origin" />
@@ -18,8 +29,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+JP:wght@400;500;700&family=M+PLUS+2:wght@300;400;500;600;800&display=swap" rel="stylesheet" />
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<!-- 外部スクリプトはバージョンを固定し、SRIで中身を照合する。更新するときは integrity も計算し直す:
+     curl -sSL <URL> | openssl dgst -sha384 -binary | openssl base64 -A -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
+  integrity="sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU"
+  crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<!-- npmに公開された元ファイル（すでに圧縮済み）をそのまま使う。jsDelivrが自動生成する .min.js は中身が変わりうるため使わない -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"
+  integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p"
+  crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="supabase-config.js"></script>
 <style>
   /* ============================================================
@@ -486,7 +504,7 @@
       <label for="auth-email">メールアドレス</label>
       <input id="auth-email" type="email" autocomplete="email" />
       <label for="auth-password">パスワード</label>
-      <input id="auth-password" type="password" autocomplete="current-password" />
+      <input id="auth-password" type="password" autocomplete="current-password" minlength="8" />
       <button type="button" class="primary full" id="auth-submit">ログイン</button>
       <button type="button" class="ghost full" id="auth-reset">パスワードをリセット</button>
       <p class="account-status" id="migration-status">ローカル保存を使用中</p>
@@ -998,6 +1016,7 @@ function load(){
       p.rebuys = wholeNumber(p.rebuys, 0, 0);
       p.addons = wholeNumber(p.addons, 0, 0);
       p.busts = wholeNumber(p.busts, 0, 0) || (p.busted ? 1 : 0);
+      p.busted = !!p.busted;
       /* 番号そのものが名前に入っていたら未命名として扱う */
       if(p.name.trim() === String(p.no)) p.name = "";
     });
@@ -1038,6 +1057,12 @@ function load(){
     parsed.timer.running = !!parsed.timer.running;
     parsed.timer.endsAt = typeof parsed.timer.endsAt === "number" ? parsed.timer.endsAt : null;
     parsed.timer.remainMs = typeof parsed.timer.remainMs === "number" ? parsed.timer.remainMs : null;
+    /* 画面に埋め込む数値・文字列の型をそろえる（壊れた・細工された保存データ対策） */
+    ["stack","addonChips","addonUntil","addons"].forEach(function(key){
+      parsed.timer[key] = wholeNumber(parsed.timer[key], 0, wholeNumber(baseTimer[key], 0, 0));
+    });
+    if(typeof parsed.timer.name !== "string") parsed.timer.name = "";
+    if(typeof parsed.tournamentName !== "string") parsed.tournamentName = "";
 
     /* 名前付きストラクチャーへの移行: いまタイマーに入っているものを
        その名前で保存済みにし、適用中として引き継ぐ。生成タブ側に別の
@@ -1110,6 +1135,7 @@ function load(){
       return out;
     }
     if(parsed.noMoreEntry && Array.isArray(parsed.noMoreEntry.aliveIds)){
+      parsed.noMoreEntry.entries = wholeNumber(parsed.noMoreEntry.entries, 0, 0);
       parsed.noMoreEntry.aliveIds = cleanIds(parsed.noMoreEntry.aliveIds);
       var aliveSet = {};
       parsed.noMoreEntry.aliveIds.forEach(function(id){ aliveSet[id] = true; });
@@ -1250,7 +1276,16 @@ function initCloudClient(){
         /* この端末で始めたログインだけをURLから受け付ける */
         flowType:"pkce"}
     });
-    cloudClient.auth.onAuthStateChange(function(){handleLoginState();});
+    cloudClient.auth.onAuthStateChange(function(event){
+      /* 別のタブでのログアウトなど、この画面の操作以外でログインが切れた場合も、
+         クラウドに保存済みなら端末から消す（ログインし直せば戻せる）。
+         保存できていない変更がある間は、大会中のデータを失わないよう残して知らせる */
+      if(event==="SIGNED_OUT"&&cloudUser&&!explicitSignOutInFlight){
+        if(cloudStatusMode==="saved"&&!cloudSaveInFlight)clearLocalAccountData();
+        else toast("ログインが切れました。クラウドに保存できていない変更があるため、この端末のデータは残しています");
+      }
+      handleLoginState();
+    });
     return true;
   }catch(e){
     setCloudStatus("failed","クラウド設定エラー");
@@ -1595,6 +1630,56 @@ async function loadCloudTournament(){
     cloudLoadInFlight=false;
   }
 }
+/* ログアウト・アカウント削除のあと、この端末に前の利用者の大会データを残さない。
+   共用の端末で次の人に見えたり、別のアカウントへ混ざったりしないようにする。 */
+var localAccountClearing=null;
+function localOnlyHistoryCount(){
+  return localTournamentHistory().filter(function(r){return r&&r.source!=="cloud";}).length;
+}
+async function flushCloudSaveBeforeLogout(){
+  if(!cloudClient||!cloudUser)return true;
+  /* 読込・保存に失敗している間は、古いかもしれない端末のデータでクラウドを上書きしない */
+  if(cloudStatusMode==="failed"||cloudLoadInFlight)return false;
+  for(var i=0;i<50&&cloudSaveInFlight;i++)await new Promise(function(r){setTimeout(r,100);});
+  clearTimeout(cloudSaveTimer);
+  return await saveCloudNow(false);
+}
+function clearLocalAccountData(){
+  if(localAccountClearing)return localAccountClearing;
+  clearTimeout(cloudSaveTimer);
+  /* 消したあとの初期状態をクラウドへ保存しないよう、先に利用者を外す */
+  cloudUser=null;
+  [STORAGE_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY].forEach(function(key){
+    try{localStorage.removeItem(key);}catch(e){}
+  });
+  try{
+    for(var i=localStorage.length-1;i>=0;i--){
+      var key=localStorage.key(i);
+      if(key&&key.indexOf("poker-child-archive-v3-")===0)localStorage.removeItem(key);
+    }
+  }catch(e){}
+  state=load();
+  nextId=1;
+  editingId=null;
+  closeNewTablePanel();
+  syncAutoCounts();
+  /* 子タイマーの部屋と鍵も作り直す（前の利用者の部屋へ送り続けない） */
+  childSync=createSecureSyncConfig(false,"");
+  childPrivateKey=null;
+  syncEncryptionKey=null;
+  renderAll();
+  localAccountClearing=(async function(){
+    try{await deleteStoredSigningKey();}catch(e){}
+    try{
+      await setupChildKeys();
+      childSyncError="";
+    }catch(e){
+      childSyncError=e&&e.message?e.message:"安全な同期設定を作成できません";
+    }
+    renderChildShare();
+  })().finally(function(){localAccountClearing=null;});
+  return localAccountClearing;
+}
 async function handleLoginState(){
   var result;
   try{
@@ -1641,7 +1726,7 @@ async function authSubmit(){
   if(!cloudClient){toast("Supabaseが設定されていません");return;}
   var email=$("auth-email").value.trim();
   var password=$("auth-password").value;
-  if(!email||password.length<6){toast("メールアドレスと6文字以上のパスワードを入力してください");return;}
+  if(!email||password.length<8){toast("メールアドレスと8文字以上のパスワードを入力してください");return;}
   try{
     var result=authMode==="signup"
       ? await cloudClient.auth.signUp({email:email,password:password,options:{emailRedirectTo:location.origin+location.pathname}})
@@ -1697,13 +1782,44 @@ function bindAccountUI(){
     else toast("パスワードリセットメールを送信しました");
   });
   if($("drawer-logout"))$("drawer-logout").addEventListener("click",async function(){
-    if(cloudClient)await cloudClient.auth.signOut();
+    var logoutButton=$("drawer-logout");
+    if(!cloudClient||explicitSignOutInFlight)return;
+    explicitSignOutInFlight=true;
+    logoutButton.disabled=true;
+    try{
+      if(cloudUser){
+        var synced=await flushCloudSaveBeforeLogout();
+        var localOnly=localOnlyHistoryCount();
+        if(!synced||localOnly){
+          var lines=["ログアウトすると、この端末に残っている大会データと過去の大会を消去します。"];
+          if(!synced)lines.push("・いまの大会に、クラウドへ保存できていない変更があります。");
+          if(localOnly)lines.push("・クラウドに保存されていない過去の大会が"+localOnly+"件あります。");
+          lines.push("これらは元に戻せません。ログアウトしますか？");
+          if(!window.confirm(lines.join("\n")))return;
+        }
+      }
+      var signOutResult=await cloudClient.auth.signOut();
+      if(signOutResult.error)throw signOutResult.error;
+      await clearLocalAccountData();
+      toast("ログアウトしました。この端末の大会データを消去しました");
+    }catch(e){
+      console.error("[DEALTH logout] Sign-out failed",e);
+      var sessionGone=false;
+      try{sessionGone=!(await cloudClient.auth.getSession()).data.session;}catch(e2){}
+      if(sessionGone){
+        await clearLocalAccountData();
+        toast("ログアウトしました。この端末の大会データを消去しました");
+      }else toast("ログアウトできませんでした。接続を確認して再試行してください");
+    }finally{
+      explicitSignOutInFlight=false;
+      logoutButton.disabled=false;
+    }
   });
   if($("drawer-account-sync"))$("drawer-account-sync").addEventListener("click",function(){saveCloudNow(true);});
   if($("drawer-delete"))$("drawer-delete").addEventListener("click",async function(){
     var deleteButton=$("drawer-delete");
     if(!cloudClient||!cloudUser||deleteInFlight)return;
-    if(!window.confirm("アカウントとクラウド大会データを削除します。元に戻せません。削除しますか？"))return;
+    if(!window.confirm("アカウントとクラウド大会データを削除します。この端末に残っている大会データと過去の大会も消去します。元に戻せません。削除しますか？"))return;
     deleteInFlight=true;
     deleteButton.disabled=true;
     try{
@@ -1717,6 +1833,7 @@ function bindAccountUI(){
       deleteButton.disabled=false;
       return;
     }
+    explicitSignOutInFlight=true;
     try{
       var signOutResult=await cloudClient.auth.signOut();
       if(signOutResult.error){
@@ -1727,6 +1844,9 @@ function bindAccountUI(){
       console.error("[DEALTH account deletion] Account was deleted but sign-out failed",e);
       toast("アカウントとクラウドデータは削除されました。ログアウト状態を確認してください。");
     }finally{
+      /* アカウントは削除済みなので、ログアウトの成否に関わらず端末のデータも消す */
+      try{await clearLocalAccountData();}catch(e){}
+      explicitSignOutInFlight=false;
       deleteInFlight=false;
       deleteButton.disabled=false;
     }
@@ -4028,7 +4148,8 @@ function validSecureSyncConfig(config){
   try{
     return isRoomCode(config.room) &&
       b64urlDecode(config.encryptionKey).length===32 &&
-      ((!config.privJwk&&!config.pubParam)||(!!config.privJwk&&!!config.pubParam));
+      /* 秘密鍵はIndexedDBに置くため、公開鍵だけの設定も有効（JWKがあるなら公開鍵も必須） */
+      (!config.privJwk||!!config.pubParam);
   }catch(e){return false;}
 }
 function syncConfig(){
@@ -4067,6 +4188,65 @@ function isPublicKeyParam(value){
   }catch(e){return false;}
 }
 
+/* 署名用の秘密鍵は、取り出せない（extractable:false）CryptoKeyとしてIndexedDBに置く。
+   localStorageに生の鍵（JWK）を残さないため。IndexedDBが使えないブラウザーだけ従来どおりJWKで保存する。 */
+var SIGNING_KEY_DB="dealth-sync-keys-v1";
+var SIGNING_KEY_STORE="keys";
+var SIGNING_KEY_ID="parent-signing";
+function openSigningKeyDb(){
+  return new Promise(function(resolve,reject){
+    if(!window.indexedDB){reject(new Error("IndexedDBを利用できません"));return;}
+    var request=indexedDB.open(SIGNING_KEY_DB,1);
+    request.onupgradeneeded=function(){request.result.createObjectStore(SIGNING_KEY_STORE);};
+    request.onsuccess=function(){resolve(request.result);};
+    request.onerror=function(){reject(request.error||new Error("IndexedDBを開けません"));};
+    request.onblocked=function(){reject(new Error("IndexedDBを開けません"));};
+  });
+}
+async function signingKeyDbRequest(mode,run){
+  var db=await openSigningKeyDb();
+  try{
+    return await new Promise(function(resolve,reject){
+      var tx=db.transaction(SIGNING_KEY_STORE,mode);
+      var request=run(tx.objectStore(SIGNING_KEY_STORE));
+      var result;
+      request.onsuccess=function(){result=request.result;};
+      tx.oncomplete=function(){resolve(result);};
+      tx.onerror=tx.onabort=function(){reject(tx.error||request.error||new Error("IndexedDBの操作に失敗しました"));};
+    });
+  }finally{db.close();}
+}
+function readStoredSigningKey(){
+  return signingKeyDbRequest("readonly",function(store){return store.get(SIGNING_KEY_ID);});
+}
+function writeStoredSigningKey(record){
+  return signingKeyDbRequest("readwrite",function(store){return store.put(record,SIGNING_KEY_ID);});
+}
+function deleteStoredSigningKey(){
+  return signingKeyDbRequest("readwrite",function(store){return store.delete(SIGNING_KEY_ID);});
+}
+function publicKeyParam(jwk){
+  return b64urlEncode(new TextEncoder().encode(JSON.stringify({x:jwk.x,y:jwk.y})));
+}
+async function generateSigningKey(){
+  try{
+    var pair=await crypto.subtle.generateKey(
+      {name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
+    var pubParam=publicKeyParam(await crypto.subtle.exportKey("jwk",pair.publicKey));
+    await writeStoredSigningKey({pubParam:pubParam,privateKey:pair.privateKey});
+    childSync.privJwk=null;
+    childSync.pubParam=pubParam;
+    childPrivateKey=pair.privateKey;
+  }catch(e){
+    /* IndexedDBに保存できない環境だけ、従来どおり再読み込み後も使えるJWKで持つ */
+    console.warn("[DEALTH timer sync] IndexedDB unavailable; storing signing key as JWK",e);
+    var legacyPair=await crypto.subtle.generateKey(
+      {name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    childSync.privJwk=await crypto.subtle.exportKey("jwk",legacyPair.privateKey);
+    childSync.pubParam=publicKeyParam(await crypto.subtle.exportKey("jwk",legacyPair.publicKey));
+    childPrivateKey=legacyPair.privateKey;
+  }
+}
 async function setupChildKeys(){
   if(!(window.crypto&&crypto.subtle))throw new Error("このブラウザーは安全な暗号化に対応していません");
   if(typeof CompressionStream==="undefined")throw new Error("このブラウザーは圧縮同期に対応していません");
@@ -4074,21 +4254,30 @@ async function setupChildKeys(){
   syncEncryptionKey=await crypto.subtle.importKey(
     "raw",b64urlDecode(childSync.encryptionKey),{name:"AES-GCM"},false,["encrypt"]);
   if(childSync.privJwk){
+    if(!(childSync.privJwk.x&&childSync.privJwk.y))throw new Error("同期署名鍵が不完全です");
+    if(publicKeyParam(childSync.privJwk)!==childSync.pubParam)throw new Error("同期署名鍵が一致しません");
+    /* 以前の保存形式（localStorageのJWK）: 取り出せない鍵として読み直し、IndexedDBへ移す。
+       公開鍵は変わらないので、共有済みの子タイマーURLはそのまま使える */
     childPrivateKey=await crypto.subtle.importKey("jwk",childSync.privJwk,
-      {name:"ECDSA",namedCurve:"P-256"},true,["sign"]);
-    if(childSync.privJwk.x&&childSync.privJwk.y){
-      var expected=b64urlEncode(new TextEncoder().encode(JSON.stringify({
-        x:childSync.privJwk.x,y:childSync.privJwk.y
-      })));
-      if(expected!==childSync.pubParam)throw new Error("同期署名鍵が一致しません");
-    }else throw new Error("同期署名鍵が不完全です");
+      {name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+    try{
+      await writeStoredSigningKey({pubParam:childSync.pubParam,privateKey:childPrivateKey});
+      childSync.privJwk=null;
+    }catch(e){
+      console.warn("[DEALTH timer sync] Could not move signing key to IndexedDB",e);
+    }
+  }else if(childSync.pubParam){
+    var stored=null;
+    try{stored=await readStoredSigningKey();}catch(e){stored=null;}
+    if(stored&&stored.pubParam===childSync.pubParam&&stored.privateKey){
+      childPrivateKey=stored.privateKey;
+    }else{
+      /* 鍵が見つからない（ブラウザーのデータ削除など）: 作り直す。以前の子タイマーURLは使えなくなる */
+      await generateSigningKey();
+      childSync.needsReshare=true;
+    }
   }else{
-    var pair=await crypto.subtle.generateKey(
-      {name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
-    childPrivateKey=pair.privateKey;
-    childSync.privJwk=await crypto.subtle.exportKey("jwk",pair.privateKey);
-    var pub=await crypto.subtle.exportKey("jwk",pair.publicKey);
-    childSync.pubParam=b64urlEncode(new TextEncoder().encode(JSON.stringify({x:pub.x,y:pub.y})));
+    await generateSigningKey();
   }
   childSync.topicFingerprint=await syncTopicFingerprint(childSync.pubParam);
   if(!persistChildSync())throw new Error("同期設定をブラウザーに保存できません");
@@ -4573,7 +4762,7 @@ async function initChildMode(){
     var tournamentName=childState.tournamentName||childState.timer.name||"ポーカー大会";
     var text=childDisplayName(player)+"は"+tournamentName+"で"+
       rank+"位/"+childEntryCount()+"エントリーでした\n\n";
-    text+="ポーカートーナメント運営アプリ DEALTH\nhttps://poker.mokusei.date";
+    text+="ポーカートーナメント運営アプリ DEALTH\nhttps://dealth.mokusei.date";
     window.open("https://twitter.com/intent/tweet?text="+encodeURIComponent(text),"_blank","noopener,noreferrer");
   });
 }
