@@ -89,6 +89,10 @@
   .cloud-error-detail{margin:0 0 12px;padding:8px 10px;border:1px solid var(--warn)!important;background:rgba(255,80,80,.08);color:var(--warn);font-size:12px;line-height:1.45;overflow-wrap:anywhere;word-break:break-word;cursor:pointer}
   .cloud-error-detail::after{content:"（クリックして再読込）";display:inline-block;margin-left:8px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
   .cloud-error-detail[hidden]{display:none}
+  .recovery-banner{margin:0 0 14px;padding:14px;border:1px solid var(--warn)!important;background:#1a0b0b;color:var(--ink)}
+  .recovery-banner[hidden]{display:none}
+  .recovery-banner h2{margin:0 0 6px;font-size:15px;color:var(--warn);letter-spacing:.06em}
+  .recovery-banner p{margin:0;font-size:13px;color:var(--dim);line-height:1.55;overflow-wrap:anywhere}
   .brand-header{height:64px;justify-content:flex-start}
   .brand-header .brand-link{flex:1}
   .brand-header .brand-link img{width:220px;height:58px;object-fit:contain;object-position:left center}
@@ -493,6 +497,16 @@
     <span class="cloud-status" id="cloud-status" title="クラウド保存状態"><i></i><span>ローカル</span></span>
   </header>
   <p class="cloud-error-detail" id="cloud-error-detail" role="alert" hidden></p>
+  <div class="recovery-banner" id="data-recovery-banner" role="alert" hidden>
+    <h2 id="recovery-banner-title">保存データの読み込みに問題がありました</h2>
+    <p id="recovery-banner-detail"></p>
+    <div class="row mt">
+      <button type="button" class="primary" id="recovery-export">元のデータをファイルに書き出す</button>
+      <button type="button" id="recovery-open-history">過去の大会から読み込む</button>
+      <button type="button" class="danger" id="recovery-start-fresh">新しく始める</button>
+      <button type="button" class="ghost" id="recovery-continue" hidden>このまま続ける（閉じる）</button>
+    </div>
+  </div>
   <section class="app-page auth-page" id="page-auth">
     <div class="app-page-header"><h1>ログイン・新規登録</h1><button id="auth-back">閉じる</button></div>
     <div class="box">
@@ -920,7 +934,10 @@
    ================================================================ */
 
 var STORAGE_KEY = "poker-tournament-v1";
+var BROKEN_KEY_PREFIX = "poker-tournament-v1-broken-";
 var SYNC_KEY = "poker-tournament-sync-v1";
+var loadRecovery = null;
+var storageWriteBlocked = false;
 
 /* ---------- 状態 ---------- */
 function defaultState(){
@@ -946,8 +963,16 @@ function defaultState(){
     timer: timerDefaultState()  // 統合タイマー（単体タイマーの状態形式）
   };
 }
-var state = load();
-
+function freshDefaultState(){
+  var fresh = defaultState();
+  fresh.structureEditor = editorFromSaved(fresh.savedStructures[0], 0, false);
+  fresh.timer.appliedStructureId = fresh.savedStructures[0].id;
+  fresh.timer.appliedStructureName = fresh.savedStructures[0].name;
+  return fresh;
+}
+function isPlainObject(v){
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
 /* 保存データの数値欄は、画面に出す前に必ず数値へそろえる */
 function wholeNumber(value, min, fallback){
   var n = Number(value);
@@ -962,214 +987,591 @@ function normalizePlayerIds(players){
   });
   players.forEach(function(p){ if(!p.id) p.id = next++; });
 }
-function normalizeTables(tables, players){
-  var known = {};
-  players.forEach(function(p){ known[p.id] = true; });
-  return (Array.isArray(tables) ? tables : []).map(function(table){
-    return (Array.isArray(table) ? table : []).filter(function(s){
-      if(!s) return false;
-      s.playerId = wholeNumber(s.playerId, 1, 0);
-      s.seat = wholeNumber(s.seat, 1, 0);
-      return known[s.playerId] && s.seat;
-    });
-  });
+function emptyDroppedCounts(){
+  return {players:0, seats:0, structures:0, levels:0, other:0};
 }
-
-function load(){
-  try{
-    var raw = localStorage.getItem(STORAGE_KEY);
-    if(!raw){
-      var fresh = defaultState();
-      fresh.structureEditor = editorFromSaved(fresh.savedStructures[0], 0, false);
-      fresh.timer.appliedStructureId = fresh.savedStructures[0].id;
-      fresh.timer.appliedStructureName = fresh.savedStructures[0].name;
-      return fresh;
+function totalDroppedCount(d){
+  return (d.players||0) + (d.seats||0) + (d.structures||0) + (d.levels||0) + (d.other||0);
+}
+function formatDroppedSummary(d){
+  var parts = [];
+  if(d.players) parts.push("参加者 " + d.players + "件");
+  if(d.seats) parts.push("席・テーブル " + d.seats + "件");
+  if(d.structures) parts.push("ストラクチャー " + d.structures + "件");
+  if(d.levels) parts.push("レベル " + d.levels + "件");
+  if(d.other) parts.push("その他設定 " + d.other + "件");
+  return parts.join("、");
+}
+function salvageTimerLevels(rawLevels, allowZeroMin, dropped){
+  if(!Array.isArray(rawLevels)){
+    if(rawLevels !== undefined && dropped) dropped.levels++;
+    return [];
+  }
+  var out = [];
+  rawLevels.forEach(function(l){
+    if(!Array.isArray(l) || l.length < 4){
+      if(dropped) dropped.levels++;
+      return;
     }
-    var parsed = JSON.parse(raw);
+    var mins = Number(l[0]);
+    if(!Number.isFinite(mins) || (allowZeroMin ? mins < 0 : mins <= 0)){
+      if(dropped) dropped.levels++;
+      return;
+    }
+    if(l[4] === 1){
+      out.push([mins, 0, 0, 0, 1]);
+    }else{
+      var sb = Number(l[1]), bb = Number(l[2]), ante = Number(l[3]);
+      if(!Number.isFinite(sb) || sb < 0 || !Number.isFinite(bb) || bb < 0 || !Number.isFinite(ante) || ante < 0){
+        if(dropped) dropped.levels++;
+        return;
+      }
+      out.push([mins, sb, bb, ante, 0]);
+    }
+  });
+  return out;
+}
+function normalizeGenObject(rawGen){
+  var base = defaultGenParams();
+  if(!isPlainObject(rawGen)) return base;
+  return {
+    levelMin: Number(rawGen.levelMin) >= 1 ? Number(rawGen.levelMin) : base.levelMin,
+    targetHours: Number(rawGen.targetHours) > 0 ? Number(rawGen.targetHours) : base.targetHours,
+    breakEvery: Number(rawGen.breakEvery) >= 1 ? Number(rawGen.breakEvery) : base.breakEvery,
+    breakMin: rawGen.breakMin != null && Number.isFinite(Number(rawGen.breakMin)) && Number(rawGen.breakMin) >= 0
+      ? Number(rawGen.breakMin) : base.breakMin
+  };
+}
+/* 参加者・席・ストラクチャー・レベルを1件ずつ確かめ、壊れた項目だけを除いて復元する */
+function parseTournamentState(rawInput, options){
+  var opts = options || {};
+  var dropped = emptyDroppedCounts();
+  var src;
+  if(typeof rawInput === "string"){
+    try{
+      src = JSON.parse(rawInput);
+    }catch(e){
+      return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データをJSONとして読み込めませんでした"};
+    }
+  }else{
+    try{
+      src = JSON.parse(JSON.stringify(rawInput));
+    }catch(e){
+      return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データを読み込めませんでした"};
+    }
+  }
+  if(!isPlainObject(src)){
+    return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データの形式が不正です"};
+  }
+  if(opts.requireTournamentShape){
+    var hasPlayers = Array.isArray(src.players);
+    var hasTimerLevels = isPlainObject(src.timer) && Array.isArray(src.timer.levels) && src.timer.levels.length > 0;
+    var hasLegacyLevels = isPlainObject(src.structure) && Array.isArray(src.structure.levels) && src.structure.levels.length > 0;
+    if(!hasPlayers || (!hasTimerLevels && !hasLegacyLevels)){
+      return {ok:false, state:null, partial:false, dropped:dropped, error:"大会データの必須項目が見つかりません"};
+    }
+  }
+  try{
     var base = defaultState();
-    /* 保存形式が古くても欠けた項目は初期値で補う */
-    for(var k in base){ if(parsed[k] === undefined) parsed[k] = base[k]; }
-    if(!Array.isArray(parsed.players)) parsed.players = [];
-    parsed.seatsPerTable = Math.min(10, Math.max(2, Number(parsed.seatsPerTable)||9));
-    if(!parsed.payout || typeof parsed.payout !== "object") parsed.payout = base.payout;
-    var basePayout = base.payout;
-    ["paidPlaces","roundUnit"].forEach(function(key){
-      if(parsed.payout[key] === undefined) parsed.payout[key] = basePayout[key];
-    });
-    if(typeof parsed.payout.paidManual !== "boolean") parsed.payout.paidManual = false;
-    if(typeof parsed.payout.percentsManual !== "boolean") parsed.payout.percentsManual = false;
-    if(!Array.isArray(parsed.payout.percents)) parsed.payout.percents = [];
-    parsed.payout.percents = parsed.payout.percents.map(function(pct){
-      var n = Number(pct);
-      return Number.isFinite(n) ? n : 0;
-    });
-    parsed.payout.paidPlaces = Math.max(1, Number(parsed.payout.paidPlaces)||1);
-    parsed.payout.roundUnit = Math.max(1, Number(parsed.payout.roundUnit)||1);
-    /* 旧データ移行: 通し番号がなければ並び順に振る。名前はそのまま残す */
+    var parsed = defaultState();
+
+    /* 大会名 */
+    if(src.tournamentName !== undefined && typeof src.tournamentName !== "string"){
+      dropped.other++;
+    }else if(typeof src.tournamentName === "string"){
+      parsed.tournamentName = src.tournamentName;
+    }
+    if(typeof src.tournamentNameManual === "boolean"){
+      parsed.tournamentNameManual = src.tournamentNameManual;
+    }
+
+    /* 1テーブルの席数 */
+    if(src.seatsPerTable !== undefined && (!Number.isFinite(Number(src.seatsPerTable)) || Number(src.seatsPerTable) < 2)){
+      dropped.other++;
+    }
+    parsed.seatsPerTable = Math.min(10, Math.max(2, Math.round(Number(src.seatsPerTable)||9)));
+
+    /* 参加者: 1人ずつ検証して壊れた要素だけ除外 */
+    var cleanPlayers = [];
+    if(src.players !== undefined && !Array.isArray(src.players)){
+      dropped.other++;
+    }else if(Array.isArray(src.players)){
+      src.players.forEach(function(p){
+        if(!isPlainObject(p)){ dropped.players++; return; }
+        cleanPlayers.push({
+          id: p.id,
+          no: p.no,
+          name: typeof p.name === "string" ? p.name : "",
+          rebuys: wholeNumber(p.rebuys, 0, 0),
+          addons: wholeNumber(p.addons, 0, 0),
+          busts: wholeNumber(p.busts, 0, 0) || (p.busted ? 1 : 0),
+          busted: !!p.busted
+        });
+      });
+    }
+    normalizePlayerIds(cleanPlayers);
     var maxNo = 0;
-    normalizePlayerIds(parsed.players);
-    parsed.tables = normalizeTables(parsed.tables, parsed.players);
-    parsed.players.forEach(function(p, i){
+    cleanPlayers.forEach(function(p, i){
       p.no = wholeNumber(p.no, 1, i + 1);
       if(p.no > maxNo) maxNo = p.no;
-      if(typeof p.name !== "string") p.name = "";
-      p.rebuys = wholeNumber(p.rebuys, 0, 0);
-      p.addons = wholeNumber(p.addons, 0, 0);
-      p.busts = wholeNumber(p.busts, 0, 0) || (p.busted ? 1 : 0);
-      p.busted = !!p.busted;
-      /* 番号そのものが名前に入っていたら未命名として扱う */
       if(p.name.trim() === String(p.no)) p.name = "";
     });
-    parsed.nextNo = wholeNumber(parsed.nextNo, 1, 0);
+    parsed.players = cleanPlayers;
+    parsed.nextNo = wholeNumber(src.nextNo, 1, 0);
     if(!parsed.nextNo || parsed.nextNo <= maxNo) parsed.nextNo = maxNo + 1;
-    /* 旧ペイアウト移行: 参加費×エントリー数（または直接指定）を賞金総額に引き継ぐ */
-    if(!parsed.payout || typeof parsed.payout !== "object") parsed.payout = base.payout;
-    if(parsed.payout.pool === undefined){
-      var old = parsed.payout;
-      parsed.payout.pool = (old.poolOverride !== "" && old.poolOverride != null && !isNaN(Number(old.poolOverride)))
-        ? Math.max(0, Number(old.poolOverride))
-        : Math.max(0, (Number(old.entries)||0) * (Number(old.fee)||0));
-    }
-    parsed.payout.pool = Math.max(0, Number(parsed.payout.pool)||0);
-    var legacyStructure = (parsed.structure && typeof parsed.structure === "object")
-      ? parsed.structure : null;
-    delete parsed.structure;
-    /* タイマー移行: なければ生成済みストラクチャーから、なければ単体タイマーのプリセット */
-    if(!parsed.timer || !Array.isArray(parsed.timer.levels) || !parsed.timer.levels.length){
-      parsed.timer = timerDefaultState();
-      if(legacyStructure && legacyStructure.levels && legacyStructure.levels.length){
-        parsed.timer.levels = structureLevelsToTimer(legacyStructure);
-        parsed.timer.stack = legacyStructure.stack || parsed.timer.stack;
-      }
-    }
-    if(typeof parsed.timer.addons !== "number") parsed.timer.addons = 0;
-    /* 旧プリセット名は「例」に置き換える（自分で付けた名前はそのまま） */
-    if(parsed.timer.name === "BPT 2027 WINTER — MAIN EVENT") parsed.timer.name = "例";
-    var baseTimer = base.timer;
-    for(var tk in baseTimer){
-      if(parsed.timer[tk] === undefined) parsed.timer[tk] = baseTimer[tk];
-    }
-    if(!Array.isArray(parsed.timer.levels) || !parsed.timer.levels.length){
-      parsed.timer.levels = timerPresetLevels();
-    }
-    parsed.timer.levels = normalizeLevels(parsed.timer.levels);
-    parsed.timer.lv = Math.min(Math.max(0, Number(parsed.timer.lv)||0), parsed.timer.levels.length-1);
-    parsed.timer.running = !!parsed.timer.running;
-    parsed.timer.endsAt = typeof parsed.timer.endsAt === "number" ? parsed.timer.endsAt : null;
-    parsed.timer.remainMs = typeof parsed.timer.remainMs === "number" ? parsed.timer.remainMs : null;
-    /* 画面に埋め込む数値・文字列の型をそろえる（壊れた・細工された保存データ対策） */
-    ["stack","addonChips","addonUntil","addons"].forEach(function(key){
-      parsed.timer[key] = wholeNumber(parsed.timer[key], 0, wholeNumber(baseTimer[key], 0, 0));
-    });
-    if(typeof parsed.timer.name !== "string") parsed.timer.name = "";
-    if(typeof parsed.tournamentName !== "string") parsed.tournamentName = "";
 
-    /* 名前付きストラクチャーへの移行: いまタイマーに入っているものを
-       その名前で保存済みにし、適用中として引き継ぐ。生成タブ側に別の
-       表が残っていたら、消えないようもう1件として保存する */
-    if(!Array.isArray(parsed.savedStructures) || !parsed.savedStructures.length){
-      var genFromLegacy = legacyStructure ? {
-        levelMin: legacyStructure.levelMin || 30,
-        targetHours: legacyStructure.targetHours || 6,
-        breakEvery: legacyStructure.breakEvery || 4,
-        breakMin: legacyStructure.breakMin != null ? legacyStructure.breakMin : 10
-      } : null;
+    /* 席決め: テーブル・席を1件ずつ検証（存在しない参加者や重複席は除外） */
+    var knownPlayer = {}, seatedPlayer = {}, cleanTables = [];
+    parsed.players.forEach(function(p){ knownPlayer[p.id] = true; });
+    if(src.tables !== undefined && !Array.isArray(src.tables)){
+      dropped.seats++;
+    }else if(Array.isArray(src.tables)){
+      src.tables.forEach(function(table){
+        if(!Array.isArray(table)){ dropped.seats++; return; }
+        var usedSeats = {}, cleanTable = [];
+        table.forEach(function(s){
+          if(!isPlainObject(s)){ dropped.seats++; return; }
+          var pid = wholeNumber(s.playerId, 1, 0);
+          var seatNo = wholeNumber(s.seat, 1, 0);
+          if(!knownPlayer[pid] || !seatNo || seatNo > 10 || seatedPlayer[pid] || usedSeats[seatNo]){
+            dropped.seats++;
+            return;
+          }
+          seatedPlayer[pid] = true;
+          usedSeats[seatNo] = true;
+          cleanTable.push({playerId: pid, seat: seatNo});
+        });
+        cleanTables.push(cleanTable);
+      });
+    }
+    parsed.tables = cleanTables;
+
+    /* ペイアウト */
+    if(src.payout !== undefined && !isPlainObject(src.payout)){
+      dropped.other++;
+    }else if(isPlainObject(src.payout)){
+      var rawPo = src.payout;
+      var poolVal = rawPo.pool;
+      if(poolVal === undefined){
+        poolVal = (rawPo.poolOverride !== "" && rawPo.poolOverride != null && !isNaN(Number(rawPo.poolOverride)))
+          ? Math.max(0, Number(rawPo.poolOverride))
+          : Math.max(0, (Number(rawPo.entries)||0) * (Number(rawPo.fee)||0));
+      }
+      parsed.payout = {
+        pool: Number.isFinite(Number(poolVal)) ? Math.max(0, Number(poolVal)) : 0,
+        paidPlaces: Math.max(1, Math.round(Number(rawPo.paidPlaces)||base.payout.paidPlaces)),
+        paidManual: typeof rawPo.paidManual === "boolean" ? rawPo.paidManual : false,
+        roundUnit: Math.max(1, Math.round(Number(rawPo.roundUnit)||base.payout.roundUnit)),
+        percents: Array.isArray(rawPo.percents) ? rawPo.percents.map(function(pct){
+          var n = Number(pct);
+          if(!Number.isFinite(n)){ dropped.other++; return 0; }
+          return n;
+        }) : [],
+        percentsManual: typeof rawPo.percentsManual === "boolean" ? rawPo.percentsManual : false
+      };
+      if(rawPo.percents !== undefined && !Array.isArray(rawPo.percents)) dropped.other++;
+    }
+
+    /* 旧 structure / タイマー */
+    var legacyStructure = null;
+    if(src.structure !== undefined && src.structure !== null){
+      if(isPlainObject(src.structure)) legacyStructure = src.structure;
+      else dropped.other++;
+    }
+    var baseTimer = base.timer;
+    var rawTimer = null;
+    if(src.timer !== undefined && src.timer !== null){
+      if(isPlainObject(src.timer)) rawTimer = src.timer;
+      else dropped.other++;
+    }
+    var timerLevels = [];
+    if(rawTimer && rawTimer.levels !== undefined){
+      timerLevels = salvageTimerLevels(rawTimer.levels, false, dropped);
+    }else if(legacyStructure && Array.isArray(legacyStructure.levels) && legacyStructure.levels.length){
+      timerLevels = salvageTimerLevels(structureLevelsToTimer(legacyStructure), false, dropped);
+    }
+    if(!timerLevels.length){
+      timerLevels = timerPresetLevels();
+    }
+    var tSrc = rawTimer || timerDefaultState();
+    if(!rawTimer && legacyStructure && legacyStructure.stack){
+      tSrc.stack = legacyStructure.stack;
+    }
+    var tName = typeof tSrc.name === "string" ? tSrc.name : baseTimer.name;
+    if(tName === "BPT 2027 WINTER — MAIN EVENT") tName = "例";
+    parsed.timer = {
+      name: tName,
+      stack: wholeNumber(tSrc.stack, 0, wholeNumber(baseTimer.stack, 0, 300)),
+      addonChips: wholeNumber(tSrc.addonChips, 0, wholeNumber(baseTimer.addonChips, 0, 300)),
+      addonUntil: wholeNumber(tSrc.addonUntil, 0, wholeNumber(baseTimer.addonUntil, 0, 12)),
+      addons: wholeNumber(tSrc.addons, 0, 0),
+      levels: timerLevels,
+      lv: Math.min(Math.max(0, Math.floor(Number(tSrc.lv)||0)), timerLevels.length - 1),
+      running: !!tSrc.running,
+      endsAt: (typeof tSrc.endsAt === "number" && Number.isFinite(tSrc.endsAt)) ? tSrc.endsAt : null,
+      remainMs: (typeof tSrc.remainMs === "number" && Number.isFinite(tSrc.remainMs)) ? tSrc.remainMs : null,
+      appliedStructureId: typeof tSrc.appliedStructureId === "string" && tSrc.appliedStructureId ? tSrc.appliedStructureId : null,
+      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : ""
+    };
+
+    /* 保存済みストラクチャー: 1件ずつ検証して壊れた要素だけ除外 */
+    var cleanSaved = [], usedStructIds = {};
+    if(src.savedStructures !== undefined && !Array.isArray(src.savedStructures)){
+      dropped.structures++;
+    }else if(Array.isArray(src.savedStructures)){
+      src.savedStructures.forEach(function(sv){
+        if(!isPlainObject(sv) || !Array.isArray(sv.levels)){
+          dropped.structures++;
+          return;
+        }
+        var svLevels = salvageTimerLevels(sv.levels, false, dropped);
+        if(!svLevels.length){
+          dropped.structures++;
+          return;
+        }
+        var sid = (typeof sv.id === "string" && sv.id.trim() && !usedStructIds[sv.id.trim()])
+          ? sv.id.trim() : newStructureId(cleanSaved);
+        usedStructIds[sid] = true;
+        var sname = (typeof sv.name === "string" && sv.name.trim())
+          ? sv.name.trim() : uniqueStructureName(cleanSaved, "ストラクチャー");
+        cleanSaved.push({
+          id: sid,
+          name: sname,
+          stack: wholeNumber(sv.stack, 0, 300),
+          addonChips: wholeNumber(sv.addonChips, 0, 0),
+          addonUntil: wholeNumber(sv.addonUntil, 0, 0),
+          gen: normalizeGenObject(sv.gen),
+          levels: svLevels
+        });
+      });
+    }
+    if(!cleanSaved.length){
+      var genFromLegacy = legacyStructure ? normalizeGenObject(legacyStructure) : defaultGenParams();
       var appliedSaved = {
         id: newStructureId([]),
         name: (parsed.timer.name || "").trim() || "例",
         stack: parsed.timer.stack || 300,
         addonChips: parsed.timer.addonChips || 0,
         addonUntil: parsed.timer.addonUntil || 0,
-        gen: genFromLegacy || defaultGenParams(),
+        gen: genFromLegacy,
         levels: cloneLevels(parsed.timer.levels)
       };
-      parsed.savedStructures = [appliedSaved];
+      cleanSaved = [appliedSaved];
       parsed.timer.appliedStructureId = appliedSaved.id;
       parsed.timer.appliedStructureName = appliedSaved.name;
-      if(legacyStructure && legacyStructure.levels && legacyStructure.levels.length){
-        var legacyLevels = structureLevelsToTimer(legacyStructure);
-        if(JSON.stringify(legacyLevels) !== JSON.stringify(parsed.timer.levels)){
-          parsed.savedStructures.push({
-            id: newStructureId(parsed.savedStructures),
-            name: uniqueStructureName(parsed.savedStructures, "生成したストラクチャー"),
-            stack: legacyStructure.stack || parsed.timer.stack || 300,
+      if(legacyStructure && Array.isArray(legacyStructure.levels) && legacyStructure.levels.length){
+        var legacyLevels = salvageTimerLevels(structureLevelsToTimer(legacyStructure), false, null);
+        if(legacyLevels.length && JSON.stringify(legacyLevels) !== JSON.stringify(parsed.timer.levels)){
+          cleanSaved.push({
+            id: newStructureId(cleanSaved),
+            name: uniqueStructureName(cleanSaved, "生成したストラクチャー"),
+            stack: wholeNumber(legacyStructure.stack, 0, parsed.timer.stack || 300),
             addonChips: parsed.timer.addonChips || 0,
             addonUntil: parsed.timer.addonUntil || 0,
-            gen: genFromLegacy || defaultGenParams(),
+            gen: genFromLegacy,
             levels: legacyLevels
           });
         }
       }
     }
-    /* 適用中の記録がなければ、タイマーの中身と一致する保存済みを探す */
-    if(!parsed.timer.appliedStructureId){
+    parsed.savedStructures = cleanSaved;
+
+    /* 適用中ストラクチャーの整合 */
+    var appliedExists = false;
+    if(parsed.timer.appliedStructureId){
+      parsed.savedStructures.forEach(function(sv){
+        if(sv.id === parsed.timer.appliedStructureId) appliedExists = true;
+      });
+    }
+    if(!appliedExists){
       var match = null;
       parsed.savedStructures.forEach(function(sv){
         if(!match && JSON.stringify(normalizeLevels(sv.levels)) ===
                      JSON.stringify(normalizeLevels(parsed.timer.levels))) match = sv;
       });
       parsed.timer.appliedStructureId = match ? match.id : null;
-      parsed.timer.appliedStructureName = match ? match.name : "";
+      if(match) parsed.timer.appliedStructureName = match.name;
     }
-    if(!parsed.structureEditor || !Array.isArray(parsed.structureEditor.levels) ||
-       !parsed.structureEditor.levels.length){
+
+    /* 編集中のストラクチャー下書き */
+    var validEditor = null;
+    if(src.structureEditor !== undefined && src.structureEditor !== null){
+      if(!isPlainObject(src.structureEditor) || !Array.isArray(src.structureEditor.levels)){
+        dropped.other++;
+      }else{
+        var edLevels = salvageTimerLevels(src.structureEditor.levels, true, dropped);
+        if(edLevels.length){
+          var rawEd = src.structureEditor;
+          var edGen = normalizeGenObject(rawEd.gen);
+          validEditor = {
+            id: typeof rawEd.id === "string" && rawEd.id ? rawEd.id : null,
+            name: typeof rawEd.name === "string" ? rawEd.name : "",
+            stack: wholeNumber(rawEd.stack, 0, 300),
+            addonChips: wholeNumber(rawEd.addonChips, 0, 0),
+            addonUntil: wholeNumber(rawEd.addonUntil, 0, 0),
+            gen: {
+              playerCount: isPlainObject(rawEd.gen) ? wholeNumber(rawEd.gen.playerCount, 0, 0) : 0,
+              playersManual: isPlainObject(rawEd.gen) ? !!rawEd.gen.playersManual : false,
+              levelMin: edGen.levelMin,
+              targetHours: edGen.targetHours,
+              breakEvery: edGen.breakEvery,
+              breakMin: edGen.breakMin
+            },
+            levels: edLevels
+          };
+        }
+      }
+    }
+    if(!validEditor){
       var startSaved = null;
       parsed.savedStructures.forEach(function(sv){
         if(sv.id === parsed.timer.appliedStructureId) startSaved = sv;
       });
-      parsed.structureEditor = editorFromSaved(startSaved || parsed.savedStructures[0],
-        legacyStructure ? legacyStructure.playerCount : 0,
+      validEditor = editorFromSaved(startSaved || parsed.savedStructures[0],
+        legacyStructure ? wholeNumber(legacyStructure.playerCount, 0, 0) : 0,
         legacyStructure ? !!legacyStructure.playersManual : false);
     }
-    /* 結果記録の整形。旧形式（1位から記録）が全員分そろっていれば引き継ぐ */
-    if(!Array.isArray(parsed.finishOrder)) parsed.finishOrder = [];
+    parsed.structureEditor = validEditor;
+
+    /* 結果記録の整形 */
+    if(src.finishOrder !== undefined && !Array.isArray(src.finishOrder)){
+      dropped.other++;
+    }
+    var rawFinishOrder = Array.isArray(src.finishOrder) ? src.finishOrder : [];
     var validId = {};
     parsed.players.forEach(function(pl){ validId[pl.id] = true; });
     function cleanIds(ids, allowed){
       var seen = {}, out = [];
-      (ids || []).forEach(function(id){
-        if(validId[id] && !seen[id] && (!allowed || allowed[id])){
-          seen[id] = true; out.push(Number(id));
+      (Array.isArray(ids) ? ids : []).forEach(function(id){
+        var numId = wholeNumber(id, 1, 0);
+        if(numId && validId[numId] && !seen[numId] && (!allowed || allowed[numId])){
+          seen[numId] = true; out.push(numId);
         }
       });
       return out;
     }
-    if(parsed.noMoreEntry && Array.isArray(parsed.noMoreEntry.aliveIds)){
-      parsed.noMoreEntry.entries = wholeNumber(parsed.noMoreEntry.entries, 0, 0);
-      parsed.noMoreEntry.aliveIds = cleanIds(parsed.noMoreEntry.aliveIds);
+    if(src.noMoreEntry !== undefined && src.noMoreEntry !== null &&
+       (!isPlainObject(src.noMoreEntry) || !Array.isArray(src.noMoreEntry.aliveIds))){
+      dropped.other++;
+      parsed.noMoreEntry = null;
+      parsed.finishOrder = [];
+    }else if(isPlainObject(src.noMoreEntry) && Array.isArray(src.noMoreEntry.aliveIds)){
+      var aliveIds = cleanIds(src.noMoreEntry.aliveIds);
       var aliveSet = {};
-      parsed.noMoreEntry.aliveIds.forEach(function(id){ aliveSet[id] = true; });
-      parsed.noMoreEntry.preBustedIds = cleanIds(parsed.noMoreEntry.preBustedIds)
-        .filter(function(id){ return !aliveSet[id]; });
-      parsed.finishOrder = cleanIds(parsed.finishOrder, aliveSet)
-        .slice(0, Math.max(0, parsed.noMoreEntry.aliveIds.length - 1));
-      if(!parsed.noMoreEntry.aliveIds.length){
-        parsed.noMoreEntry = null; parsed.finishOrder = [];
+      aliveIds.forEach(function(id){ aliveSet[id] = true; });
+      if(src.noMoreEntry.preBustedIds !== undefined && !Array.isArray(src.noMoreEntry.preBustedIds)){
+        dropped.other++;
       }
-    }else if(Array.isArray(parsed.results) && parsed.results.length &&
-             parsed.results.length === parsed.players.length){
-      var legacy = cleanIds(parsed.results);
-      parsed.noMoreEntry = {
-        aliveIds: legacy, preBustedIds: [],
-        entries: parsed.players.reduce(function(sum, pl){ return sum + 1 + (pl.rebuys||0); }, 0)
-      };
-      parsed.finishOrder = legacy.slice(1).reverse();
-      parsed.players.forEach(function(pl){ if(pl.id !== legacy[0]) pl.busted = true; });
+      var preBustedIds = cleanIds(src.noMoreEntry.preBustedIds)
+        .filter(function(id){ return !aliveSet[id]; });
+      parsed.finishOrder = cleanIds(rawFinishOrder, aliveSet)
+        .slice(0, Math.max(0, aliveIds.length - 1));
+      if(aliveIds.length){
+        parsed.noMoreEntry = {
+          aliveIds: aliveIds,
+          preBustedIds: preBustedIds,
+          entries: wholeNumber(src.noMoreEntry.entries, 0,
+            parsed.players.reduce(function(sum, pl){ return sum + 1 + (pl.rebuys||0); }, 0))
+        };
+      }else{
+        parsed.noMoreEntry = null;
+        parsed.finishOrder = [];
+      }
+    }else if(Array.isArray(src.results) && src.results.length &&
+             src.results.length === parsed.players.length){
+      var legacy = cleanIds(src.results);
+      if(legacy.length){
+        parsed.noMoreEntry = {
+          aliveIds: legacy, preBustedIds: [],
+          entries: parsed.players.reduce(function(sum, pl){ return sum + 1 + (pl.rebuys||0); }, 0)
+        };
+        parsed.finishOrder = legacy.slice(1).reverse();
+        parsed.players.forEach(function(pl){ if(pl.id !== legacy[0]) pl.busted = true; });
+      }
     }else{
-      parsed.noMoreEntry = null; parsed.finishOrder = [];
+      parsed.noMoreEntry = null;
+      parsed.finishOrder = [];
     }
-    delete parsed.results;
-    return parsed;
+
+    var dropTotal = totalDroppedCount(dropped);
+    return {ok:true, state:parsed, partial:dropTotal > 0, dropped:dropped, error:""};
   }catch(e){
-    var recovered = defaultState();
-    recovered.structureEditor = editorFromSaved(recovered.savedStructures[0], 0, false);
-    return recovered;
+    console.error("[DEALTH storage] Unexpected parse failure", e);
+    return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データの復元中にエラーが発生しました"};
+  }
+}
+
+/* クラウドや過去の大会から読み込む前に、壊れていないことを確かめる */
+function validateExternalTournamentState(candidate){
+  var res = parseTournamentState(candidate, {requireTournamentShape:true});
+  if(!res.ok) return {ok:false, state:null, error:res.error || "大会データが壊れています"};
+  if(res.partial){
+    return {
+      ok:false,
+      state:null,
+      error:"大会データの一部が壊れています（" + formatDroppedSummary(res.dropped) + "）"
+    };
+  }
+  return {ok:true, state:res.state, error:""};
+}
+
+function brokenBackupTimestamp(){
+  var d = new Date();
+  function pad(n){ return n < 10 ? "0" + n : String(n); }
+  return d.getFullYear() + pad(d.getMonth()+1) + pad(d.getDate()) + "-" +
+    pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+}
+/* 壊れた元データを poker-tournament-v1-broken-<日時> として退避する。
+   すでに同じ内容の控えがあればそのキーを再利用し、リロードのたびに増やさない。 */
+function backupBrokenData(rawText){
+  if(typeof rawText !== "string" || !rawText.length){
+    return {saved:true, key:""};
+  }
+  try{
+    var existingKeys = [];
+    for(var i=0; i<localStorage.length; i++){
+      var k = localStorage.key(i);
+      if(k && k.indexOf(BROKEN_KEY_PREFIX) === 0){
+        if(localStorage.getItem(k) === rawText){
+          return {saved:true, key:k};
+        }
+        existingKeys.push(k);
+      }
+    }
+    var key = BROKEN_KEY_PREFIX + brokenBackupTimestamp();
+    if(localStorage.getItem(key) !== null){
+      key += "-" + Math.random().toString(36).slice(2, 6);
+    }
+    try{
+      localStorage.setItem(key, rawText);
+      return {saved:true, key:key};
+    }catch(quotaErr){
+      /* 容量不足のときだけ最も古い控えを整理して1回だけ再試行する */
+      existingKeys.sort();
+      while(existingKeys.length > 2){
+        localStorage.removeItem(existingKeys.shift());
+      }
+      localStorage.setItem(key, rawText);
+      return {saved:true, key:key};
+    }
+  }catch(e){
+    console.error("[DEALTH storage] Failed to persist broken backup", e);
+    return {saved:false, key:""};
+  }
+}
+
+var state = load();
+
+function load(){
+  var raw = null;
+  try{
+    raw = localStorage.getItem(STORAGE_KEY);
+  }catch(e){
+    return freshDefaultState();
+  }
+  if(!raw){
+    loadRecovery = null;
+    storageWriteBlocked = false;
+    return freshDefaultState();
+  }
+  var res = parseTournamentState(raw);
+  if(!res.ok){
+    var fatalBackup = backupBrokenData(raw);
+    loadRecovery = {
+      fatal: true,
+      partial: false,
+      rawText: raw,
+      backupKey: fatalBackup.key,
+      backupSaved: fatalBackup.saved,
+      dropped: res.dropped,
+      error: res.error
+    };
+    /* 空の初期状態で端末・クラウド・子タイマーを上書きしないよう保存と送信を止める */
+    storageWriteBlocked = true;
+    console.error("[DEALTH storage] Failed to load tournament data; writes blocked", res.error);
+    return freshDefaultState();
+  }
+  if(res.partial){
+    var partialBackup = backupBrokenData(raw);
+    loadRecovery = {
+      fatal: false,
+      partial: true,
+      rawText: raw,
+      backupKey: partialBackup.key,
+      backupSaved: partialBackup.saved,
+      dropped: res.dropped,
+      error: ""
+    };
+    /* 控えを残し終わるまでは保存と送信を止める */
+    storageWriteBlocked = !partialBackup.saved;
+    console.warn("[DEALTH storage] Partially recovered tournament data; excluded:", res.dropped);
+    return res.state;
+  }
+  loadRecovery = null;
+  storageWriteBlocked = false;
+  return res.state;
+}
+function clearLoadRecoveryLock(){
+  loadRecovery = null;
+  storageWriteBlocked = false;
+  renderLoadRecoveryBanner();
+}
+function renderLoadRecoveryBanner(){
+  var banner = $("data-recovery-banner");
+  if(!banner) return;
+  if(!loadRecovery || IS_CHILD){
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  var titleEl = $("recovery-banner-title");
+  var detailEl = $("recovery-banner-detail");
+  var contBtn = $("recovery-continue");
+  if(loadRecovery.fatal){
+    titleEl.textContent = "保存データを読み込めませんでした（上書き防止のため自動保存を停止中）";
+    var backupNote = loadRecovery.backupSaved
+      ? "元のデータはこのブラウザ内（" + loadRecovery.backupKey + "）に退避済みです。"
+      : "ブラウザの容量制限等で控えを保存できていないため、先に「元のデータをファイルに書き出す」を実行してください。";
+    detailEl.textContent = (loadRecovery.error || "保存データの形式が壊れています") + "。" + backupNote +
+      "空の大会で上書きしないよう、端末保存・クラウド同期・子タイマー送信を止めています。下のボタンから選んでください。";
+    if(contBtn) contBtn.hidden = true;
+  }else{
+    titleEl.textContent = "壊れていた一部の項目を除いて大会データを復元しました";
+    var summary = formatDroppedSummary(loadRecovery.dropped);
+    var pNote = loadRecovery.backupSaved
+      ? "元のデータは控え（" + loadRecovery.backupKey + "）として残しています。"
+      : "控えの保存に失敗したため、自動保存を一時停止しています。必要に応じて元のデータをファイルに書き出してください。";
+    detailEl.textContent = "除外した項目: " + summary + "。残りの参加者・席・タイマー・ストラクチャーは復元されています。" + pNote;
+    if(contBtn) contBtn.hidden = false;
+  }
+}
+function downloadBrokenRawData(){
+  if(!loadRecovery || !loadRecovery.rawText){
+    toast("書き出せる元データがありません");
+    return;
+  }
+  try{
+    var blob = new Blob([loadRecovery.rawText], {type:"application/octet-stream"});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "dealth-broken-data-" + brokenBackupTimestamp() + ".json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+    loadRecovery.exported = true;
+    toast("元のデータをファイルに書き出しました");
+  }catch(e){
+    toast("ファイルの書き出しに失敗しました");
   }
 }
 function save(){
+  if(storageWriteBlocked) return false;
   try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
   scheduleCloudSave();
   if(typeof scheduleChildPublish === "function") scheduleChildPublish();
+  return true;
 }
 
 var CLOUD_TABLE="dealth_tournaments";
@@ -1302,21 +1704,34 @@ async function fetchCloudRow(){
   return result.data||null;
 }
 async function useCloudRow(row){
-  if(!row||!row.state)return;
-  var incoming=row.state;
-  if(typeof incoming!=="object")return;
-  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(incoming));}catch(e){}
-  state=load();
+  if(!row||!row.state)return false;
+  var checked=validateExternalTournamentState(row.state);
+  if(!checked.ok){
+    reportCloudError("tournament validate",new Error(checked.error),"クラウドデータ破損");
+    toast("クラウドの大会データが壊れているため読み込めませんでした（現在の大会はそのままです）");
+    return false;
+  }
+  clearLoadRecoveryLock();
+  state=checked.state;
+  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){}
   nextId=1;
   state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
   editingId=null;
+  closeNewTablePanel();
+  syncAutoCounts();
   try{localStorage.setItem(MIGRATION_KEY,"cloud");}catch(e){}
   setMigrationStatus("クラウドデータを使用中");
   setCloudStatus("saved","クラウド同期済み");
   renderAll();
+  if(typeof scheduleChildPublish==="function")scheduleChildPublish();
   toast("クラウド大会データを読み込みました");
+  return true;
 }
 async function saveCloudNow(showComplete){
+  if(storageWriteBlocked){
+    if(showComplete)toast("保存データの保護中のため、クラウド保存を停止しています");
+    return false;
+  }
   if(!cloudClient||!cloudUser){setCloudStatus("",dealthCloudConfigured()?"未ログイン":"ローカル");return false;}
   if(cloudSaveInFlight)return false;
   cloudSaveInFlight=true;
@@ -1342,6 +1757,7 @@ async function saveCloudNow(showComplete){
   }
 }
 function scheduleCloudSave(){
+  if(storageWriteBlocked)return;
   if(!cloudClient||!cloudUser)return;
   if(cloudConflictRow||cloudLoadInFlight)return;
   clearTimeout(cloudSaveTimer);
@@ -1475,19 +1891,29 @@ async function renderTournamentHistory(){
   });
 }
 function loadTournamentRecord(record){
-  if(!record||!record.state)return;
-  if(!confirm("現在の大会データは上書きされる可能性があります。選択した大会を読み込みますか？"))return;
+  var checked=validateExternalTournamentState(record&&record.state);
+  if(!checked.ok){
+    toast("選択した大会データが壊れているため読み込めませんでした（進行中の大会はそのままです）");
+    return false;
+  }
+  if(!confirm("現在の大会データは上書きされる可能性があります。選択した大会を読み込みますか？"))return false;
   try{
-    localStorage.setItem(STORAGE_KEY,JSON.stringify(record.state));
-    state=load();
+    clearLoadRecoveryLock();
+    state=checked.state;
     nextId=1;
     state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
     editingId=null;
+    closeNewTablePanel();
+    syncAutoCounts();
     save();
     renderAll();
     showAppView("home");
     toast("大会データを読み込みました");
-  }catch(e){toast("大会データの読み込みに失敗しました");}
+    return true;
+  }catch(e){
+    toast("大会データの読み込みに失敗しました");
+    return false;
+  }
 }
 async function deleteTournamentRecord(record){
   if(!record)return;
@@ -1556,6 +1982,7 @@ async function saveCurrentAndOpenNewRoom(){
 }
 
 function resetTournamentForNewRoom(){
+  clearLoadRecoveryLock();
   var name=activeTournamentName();
   state.tournamentName=name;
   state.players=[];
@@ -1589,6 +2016,11 @@ function resetTournamentForNewRoom(){
 }
 async function loadCloudTournament(){
   if(!cloudClient||!cloudUser)return false;
+  if(storageWriteBlocked){
+    setCloudStatus("", "データ保護中");
+    setMigrationStatus("端末の壊れた保存データの確認待ちのため、クラウド同期を一時停止しています");
+    return false;
+  }
   if(cloudLoadInFlight)return false;
   cloudLoadInFlight=true;
   clearTimeout(cloudSaveTimer);
@@ -1639,7 +2071,7 @@ function localOnlyHistoryCount(){
 async function flushCloudSaveBeforeLogout(){
   if(!cloudClient||!cloudUser)return true;
   /* 読込・保存に失敗している間は、古いかもしれない端末のデータでクラウドを上書きしない */
-  if(cloudStatusMode==="failed"||cloudLoadInFlight)return false;
+  if(storageWriteBlocked||cloudStatusMode==="failed"||cloudLoadInFlight)return false;
   for(var i=0;i<50&&cloudSaveInFlight;i++)await new Promise(function(r){setTimeout(r,100);});
   clearTimeout(cloudSaveTimer);
   return await saveCloudNow(false);
@@ -1655,9 +2087,12 @@ function clearLocalAccountData(){
   try{
     for(var i=localStorage.length-1;i>=0;i--){
       var key=localStorage.key(i);
-      if(key&&key.indexOf("poker-child-archive-v3-")===0)localStorage.removeItem(key);
+      if(key&&(key.indexOf("poker-child-archive-v3-")===0||key.indexOf(BROKEN_KEY_PREFIX)===0)){
+        localStorage.removeItem(key);
+      }
     }
   }catch(e){}
+  clearLoadRecoveryLock();
   state=load();
   nextId=1;
   editingId=null;
@@ -1885,14 +2320,40 @@ function bindAppNavigation(){
   $("save-confirm").addEventListener("click",saveCurrentAndOpenNewRoom);
   var brand=document.querySelector(".brand-link");
   if(brand)brand.addEventListener("click",function(e){e.preventDefault();showAppView("home");});
-  $("drawer-account-sync").addEventListener("click",function(){saveCloudNow(true);});
+  if($("recovery-export"))$("recovery-export").addEventListener("click",downloadBrokenRawData);
+  if($("recovery-open-history"))$("recovery-open-history").addEventListener("click",function(){showAppView("history");});
+  if($("recovery-start-fresh"))$("recovery-start-fresh").addEventListener("click",function(){
+    var warnMsg = (loadRecovery && !loadRecovery.backupSaved && !loadRecovery.exported)
+      ? "元のデータの控えがまだ保存されていません。元のデータを上書きして新しく始めますか？"
+      : "元のデータは退避済みです。新しい初期状態の大会を開始しますか？";
+    if(!window.confirm(warnMsg)) return;
+    clearLoadRecoveryLock();
+    state = freshDefaultState();
+    nextId = 1;
+    editingId = null;
+    closeNewTablePanel();
+    syncAutoCounts();
+    save();
+    renderAll();
+    if(cloudClient && cloudUser) loadCloudTournament();
+    toast("新しい大会を開始しました");
+  });
+  if($("recovery-continue"))$("recovery-continue").addEventListener("click",function(){
+    if(loadRecovery && !loadRecovery.backupSaved && !loadRecovery.exported){
+      if(!window.confirm("元のデータの控えがまだ保存されていません。このまま復元されたデータで続行しますか？")) return;
+    }
+    clearLoadRecoveryLock();
+    save();
+    toast("復元されたデータで続行します");
+  });
 }
 function initAppNavigation(){
   bindAppNavigation();
   var seen=false;
   try{seen=localStorage.getItem(LANDING_KEY)==="1";}catch(e){}
   if(IS_CHILD)return;
-  if(!seen)$("landing").hidden=false;
+  renderLoadRecoveryBanner();
+  if(!seen && !loadRecovery)$("landing").hidden=false;
   else showAppView("home");
 }
 
@@ -2627,10 +3088,10 @@ function defaultGenParams(){
   return {levelMin:30, targetHours:6, breakEvery:4, breakMin:10};
 }
 function cloneLevels(levels){
-  return (levels || []).map(function(l){ return l.slice(); });
+  return (Array.isArray(levels) ? levels : []).filter(Array.isArray).map(function(l){ return l.slice(); });
 }
 function normalizeLevels(levels){
-  return (levels || []).map(function(l){
+  return (Array.isArray(levels) ? levels : []).filter(Array.isArray).map(function(l){
     return l[4] === 1 ? [Number(l[0])||0, 0, 0, 0, 1]
                       : [Number(l[0])||0, Number(l[1])||0, Number(l[2])||0, Number(l[3])||0, 0];
   });
@@ -2793,7 +3254,7 @@ function timerDefaultState(){
 }
 /* ストラクチャータブの生成結果 -> タイマーのレベル形式 */
 function structureLevelsToTimer(st){
-  return (st.levels || []).map(function(l){
+  return (Array.isArray(st && st.levels) ? st.levels : []).filter(isPlainObject).map(function(l){
     return l.isBreak ? [l.minutes,0,0,0,1]
                      : [st.levelMin, l.sb, l.bb, l.ante, 0];
   });
@@ -4393,7 +4854,7 @@ async function createChildEnvelope(payload){
   return envelope;
 }
 async function publishChildNow(){
-  if(IS_CHILD||childPublishInFlight||!childPrivateKey||!syncEncryptionKey||!childSync.topicFingerprint)return;
+  if(IS_CHILD||storageWriteBlocked||childPublishInFlight||!childPrivateKey||!syncEncryptionKey||!childSync.topicFingerprint)return;
   childPublishInFlight=true;
   try{
     var envelope=await createChildEnvelope(childSnapshot());
@@ -4420,7 +4881,7 @@ async function publishChildNow(){
   }
 }
 function scheduleChildPublish(){
-  if(IS_CHILD) return;
+  if(IS_CHILD || storageWriteBlocked) return;
   clearTimeout(childPublishTimer);
   childPublishTimer = setTimeout(publishChildNow, 400);
 }
