@@ -1,56 +1,70 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function jsonResponse(status: number, body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 Deno.serve(async (request) => {
-  if (request.method !== "POST") {
-    return new Response("Method not allowed", { status: 405 });
+  try {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
+    if (request.method !== "POST") {
+      return jsonResponse(405, { error: "Method not allowed" });
+    }
+
+    const authHeader = request.headers.get("Authorization");
+    if (!authHeader) {
+      return jsonResponse(401, { error: "Unauthorized" });
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+      return jsonResponse(500, { error: "Server configuration missing" });
+    }
+
+    const userClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: userData, error: userError } = await userClient.auth
+      .getUser();
+    if (userError || !userData.user) {
+      return jsonResponse(401, { error: "Unauthorized" });
+    }
+
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(
+      userData.user.id,
+    );
+    if (deleteUserError) {
+      console.error(
+        "[DEALTH account deletion] Auth user deletion failed",
+        deleteUserError,
+      );
+      return jsonResponse(500, { error: "Account deletion failed" });
+    }
+
+    return jsonResponse(200, { deleted: true });
+  } catch (error) {
+    console.error("[DEALTH account deletion] Request failed", error);
+    return jsonResponse(500, {
+      error: "Account deletion could not be completed",
+    });
   }
-
-  const authHeader = request.headers.get("Authorization");
-  if (!authHeader) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
-    return new Response("Server configuration missing", { status: 500 });
-  }
-
-  const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: userData, error: userError } = await userClient.auth.getUser();
-  if (userError || !userData.user) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-
-  const userId = userData.user.id;
-  const adminClient = createClient(supabaseUrl, serviceRoleKey);
-
-  const { error: deleteDataError } = await adminClient
-    .from("dealth_tournaments")
-    .delete()
-    .eq("user_id", userId);
-  if (deleteDataError) {
-    return new Response(deleteDataError.message, { status: 500 });
-  }
-
-  const { error: deleteHistoryError } = await adminClient
-    .from("dealth_tournament_history")
-    .delete()
-    .eq("user_id", userId);
-  if (deleteHistoryError) {
-    return new Response(deleteHistoryError.message, { status: 500 });
-  }
-
-  const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(userId);
-  if (deleteUserError) {
-    return new Response(deleteUserError.message, { status: 500 });
-  }
-
-  return new Response(JSON.stringify({ deleted: true }), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
 });
