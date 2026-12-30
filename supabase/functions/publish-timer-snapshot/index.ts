@@ -6,9 +6,9 @@ const corsHeaders = {
   "Content-Type": "application/json",
 };
 
-const MAX_REQUEST_BYTES = 12000;
-const MAX_NTFY_MESSAGE_CHARS = 3800;
-const MAX_CIPHERTEXT_BYTES = 2800;
+const MAX_REQUEST_BYTES = 20000;
+const MAX_SNAPSHOT_MESSAGE_CHARS = 12000;
+const MAX_CIPHERTEXT_BYTES = 8192;
 const MAX_AGE_MS = 60_000;
 const MAX_FUTURE_MS = 10_000;
 const MIN_PUBLISH_INTERVAL_MS = 500;
@@ -195,9 +195,9 @@ Deno.serve(async (request) => {
     }
 
     const forwardedMessage = JSON.stringify(envelope);
-    if (forwardedMessage.length > MAX_NTFY_MESSAGE_CHARS) {
+    if (forwardedMessage.length > MAX_SNAPSHOT_MESSAGE_CHARS) {
       return jsonResponse(413, {
-        error: "Encrypted snapshot exceeds the ntfy message limit",
+        error: "Encrypted snapshot exceeds the relay message limit",
       });
     }
     const now = Date.now();
@@ -226,14 +226,42 @@ Deno.serve(async (request) => {
     }
     lastPublishedAt.set(topic, now);
 
-    const response = await fetch(`https://ntfy.sh/${topic}`, {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return jsonResponse(500, { error: "Relay server configuration missing" });
+    }
+    const broadcastHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      apikey: supabaseAnonKey,
+    };
+    if (supabaseAnonKey.startsWith("eyJ")) {
+      broadcastHeaders.Authorization = `Bearer ${supabaseAnonKey}`;
+    }
+    const broadcastUrl = `${supabaseUrl.replace(/\/+$/, "")}/realtime/v1/api/broadcast`;
+    const response = await fetch(broadcastUrl, {
       method: "POST",
-      headers: { "Content-Type": "text/plain", "Cache": "no" },
-      body: forwardedMessage,
+      headers: broadcastHeaders,
+      body: JSON.stringify({
+        messages: [
+          {
+            topic,
+            event: "snapshot",
+            payload: envelope,
+            private: false,
+          },
+        ],
+      }),
       redirect: "error",
     });
     if (!response.ok) {
-      return jsonResponse(502, { error: "ntfy.sh rejected the snapshot" });
+      console.error(
+        "[DEALTH timer sync] Supabase Realtime broadcast failed",
+        response.status,
+      );
+      return jsonResponse(502, {
+        error: "Supabase Realtime rejected the snapshot",
+      });
     }
     if (lastPublishedAt.size > 10000) lastPublishedAt.clear();
     return jsonResponse(200, { published: true });

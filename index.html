@@ -520,7 +520,7 @@
     <div class="stat"><b id="st-tables">0</b><span>テーブル</span></div>
     <div class="stat"><b id="st-empty-seats">0</b><span>空き席</span></div>
   </div>
-  <p class="privacy-notice">子タイマー同期のため、親画面を開くと大会スナップショットを圧縮・AES-GCM暗号化し、Supabaseの中継機能経由でntfy.shへ自動送信します（起動時・約10秒ごと・データ変更時）。共有URLの完全なURL（#以降の鍵を含む）を持つ人は復号できます。<a href="privacy.html">送信内容と公開範囲</a>をご確認ください。</p>
+  <p class="privacy-notice">子タイマー同期のため、親画面を開くと大会スナップショットを圧縮・AES-GCM暗号化し、Supabaseの同期機能（Edge FunctionおよびRealtime Broadcast）で自動送信します（起動時・約10秒ごと・データ変更時）。共有URLの完全なURL（#以降の鍵を含む）を持つ人は復号できます。<a href="privacy.html">送信内容と公開範囲</a>をご確認ください。</p>
 
   <nav class="tabs" role="tablist" aria-label="運営メニュー">
     <button role="tab" data-tab="players" aria-controls="panel-players" aria-selected="true">参加者</button>
@@ -683,7 +683,7 @@
           <p class="warn" id="child-share-warning" hidden></p>
         </div>
       </div>
-      <p class="privacy-notice">親画面を開くと、大会名・参加者名・席・順位などを含むスナップショットを圧縮してAES-GCM暗号化し、Supabaseの中継機能経由でntfy.shへ自動送信します（起動時・約10秒ごと・データ変更時）。復号鍵は共有URLの#以降にあり、ntfy.shや中継機能には送信されませんが、完全な共有URLを持つ人はデータを復号できます。参加者への案内と共有範囲を確認してください。詳しくは<a href="privacy.html">プライバシーポリシー</a>をご確認ください。</p>
+      <p class="privacy-notice">親画面を開くと、大会名・参加者名・席・順位などを含むスナップショットを圧縮してAES-GCM暗号化し、Supabaseの同期機能（Edge FunctionおよびRealtime Broadcast）で自動送信します（起動時・約10秒ごと・データ変更時）。復号鍵は共有URLの#以降にあり、サーバーや中継機能には送信されませんが、完全な共有URLを持つ人はデータを復号できます。参加者への案内と共有範囲を確認してください。詳しくは<a href="privacy.html">プライバシーポリシー</a>をご確認ください。</p>
     </div>
   </section>
 
@@ -3973,7 +3973,7 @@ setInterval(renderTimer, 250);
 
 /* ================================================================
    子タイマー同期（poker-timer方式）
-   静的ホスティングまたはローカルHTTPで利用する。状態をntfy.sh経由で
+   静的ホスティングまたはローカルHTTPで利用する。状態をSupabase Realtime Broadcast経由で
    配信し、子画面で登録済み参加者の席・順位を表示する。
    ================================================================ */
 var roomParam = new URLSearchParams(location.search).get("room");
@@ -4220,7 +4220,7 @@ async function publishChildNow(){
       body:{room:childSync.room,pk:childSync.pubParam,envelope:envelope}
     });
     if(result.error)throw result.error;
-    if(!result.data||result.data.published!==true)throw new Error("ntfy.shへの同期送信を確認できません");
+    if(!result.data||result.data.published!==true)throw new Error("Supabaseへの同期送信を確認できません");
     if(childSyncError){childSyncError="";renderChildShare();}
   }catch(e){
     console.error("[DEALTH timer sync] Snapshot publish failed",e);
@@ -4443,7 +4443,7 @@ function validChildEnvelope(e){
   try{
     return /^[A-Za-z0-9_-]{22}$/.test(e.messageId)&&b64urlDecode(e.messageId).length===16&&
       b64urlDecode(e.iv).length===12&&b64urlDecode(e.ciphertext).length>=16&&
-      b64urlDecode(e.ciphertext).length<=2800&&b64urlDecode(e.signature).length===64;
+      b64urlDecode(e.ciphertext).length<=8192&&b64urlDecode(e.signature).length===64;
   }catch(error){return false;}
 }
 var childLastSequence=0;
@@ -4487,6 +4487,14 @@ function acceptChildEnvelope(value){
   childAcceptQueue=result.then(function(){},function(){});
   return result;
 }
+function createChildRealtimeClient(){
+  if(!dealthCloudConfigured())return null;
+  try{
+    return window.supabase.createClient(dealthConfig().url,dealthConfig().anonKey,{
+      auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
+    });
+  }catch(e){return null;}
+}
 async function initChildMode(){
   var wrap=document.querySelector(".wrap");
   if(wrap)wrap.hidden=true;
@@ -4518,16 +4526,24 @@ async function initChildMode(){
     if(archived)await acceptChildEnvelope(archived);
   }catch(e){}
   if(status&&!childState)status.textContent="接続中。親タイマーからの同期を待っています。";
-  var es=new EventSource("https://ntfy.sh/"+childViewerTopic+"/sse");
-  es.onopen=function(){
-    if(status)status.textContent=childState?"親タイマーと同期中":"接続中。親タイマーからの同期を待っています。";
-  };
-  es.onmessage=function(e){
-    try{var ev=JSON.parse(e.data);if(ev.event==="message"&&ev.message)acceptChildEnvelope(ev.message);}catch(e){}
-  };
-  es.onerror=function(){
-    if(status)status.textContent="再接続中（定期更新で復旧します）";
-  };
+  var realtimeClient=createChildRealtimeClient();
+  if(realtimeClient){
+    var rtChannel=realtimeClient.channel(childViewerTopic,{
+      config:{broadcast:{self:false},private:false}
+    });
+    rtChannel.on("broadcast",{event:"snapshot"},function(message){
+      if(message&&message.payload)acceptChildEnvelope(message.payload);
+    }).subscribe(function(channelStatus){
+      if(!status)return;
+      if(channelStatus==="SUBSCRIBED"){
+        status.textContent=childState?"親タイマーと同期中":"接続中。親タイマーからの同期を待っています。";
+      }else if(channelStatus==="CHANNEL_ERROR"||channelStatus==="TIMED_OUT"||channelStatus==="CLOSED"){
+        status.textContent="再接続中（定期更新で復旧します）";
+      }
+    });
+  }else if(status&&!childState){
+    status.textContent="同期先（Supabase）が設定されていません";
+  }
   try{
     if("BroadcastChannel" in window){
       var channel=new BroadcastChannel(childViewerTopic);
