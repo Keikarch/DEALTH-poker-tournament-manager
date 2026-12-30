@@ -45,10 +45,68 @@ create table if not exists public.dealth_tournament_history (
 create index if not exists dealth_tournament_history_user_saved_idx
 on public.dealth_tournament_history (user_id, saved_at desc);
 
+-- 多層防御: ログインしていない利用者（anon）と PUBLIC からは権限をすべて外し、
+-- authenticated にも必要な4つ（SELECT/INSERT/UPDATE/DELETE）だけを残す。
+-- TRUNCATE はRLSを通らないため、authenticated からも外す。
+REVOKE ALL ON TABLE
+  public.dealth_tournaments, public.dealth_tournament_history
+  FROM anon, PUBLIC;
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE
+  public.dealth_tournaments, public.dealth_tournament_history
+  FROM authenticated;
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public.dealth_tournaments, public.dealth_tournament_history
   TO authenticated;
+
+-- 保存量の上限。誰でも登録できるアカウントから巨大なデータや大量の履歴を保存して、
+-- データベースの容量を使い切られないようにする（通常の大会データは数KB）。
+alter table public.dealth_tournaments
+  drop constraint if exists dealth_tournaments_state_size;
+alter table public.dealth_tournaments
+  add constraint dealth_tournaments_state_size
+  check (pg_column_size(state) <= 524288);
+
+alter table public.dealth_tournament_history
+  drop constraint if exists dealth_tournament_history_state_size;
+alter table public.dealth_tournament_history
+  add constraint dealth_tournament_history_state_size
+  check (pg_column_size(state) <= 524288);
+
+alter table public.dealth_tournament_history
+  drop constraint if exists dealth_tournament_history_text_length;
+alter table public.dealth_tournament_history
+  add constraint dealth_tournament_history_text_length
+  check (
+    char_length(name) between 1 and 200
+    and char_length(tournament_name) <= 200
+    and char_length(structure_name) <= 200
+  );
+
+-- 1人あたりの過去の大会は500件まで。同時に追加されても数え間違えないよう、
+-- 利用者ごとのトランザクションロックを取ってから数える。
+create or replace function public.dealth_limit_history_rows()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended('dealth_history:' || new.user_id::text, 0));
+  if (select count(*) from public.dealth_tournament_history h
+      where h.user_id = new.user_id) >= 500 then
+    raise exception 'tournament history limit reached'
+      using errcode = 'P0001',
+            hint = '過去の大会は1人500件までです。不要な大会を削除してください。';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.dealth_limit_history_rows() from anon, authenticated, PUBLIC;
+
+drop trigger if exists dealth_limit_history_rows on public.dealth_tournament_history;
+create trigger dealth_limit_history_rows
+before insert on public.dealth_tournament_history
+for each row execute function public.dealth_limit_history_rows();
 
 alter table public.dealth_tournament_history enable row level security;
 
