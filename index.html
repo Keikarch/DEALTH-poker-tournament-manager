@@ -138,11 +138,18 @@
   .auth-page input{margin-bottom:10px}
   .auth-page button.full{width:100%;margin-top:6px}
   .history-list{display:grid;gap:10px}
-  .history-card{background:var(--panel);border:1px solid var(--line-soft);padding:14px}
+  .history-card{background:var(--panel);border:1px solid var(--line-soft)!important;padding:14px}
+  .history-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
   .history-card h2{margin:0 0 4px;font-size:16px}
   .history-card p{margin:4px 0;color:var(--dim);font-size:13px}
-  .history-actions{display:flex;gap:8px;margin-top:12px}
-  .history-actions button{flex:1}
+  .history-badge{font-family:var(--mono);font-size:11px;padding:2px 6px;background:#222;color:var(--dim)}
+  .history-badge.local{color:var(--warn);background:#1f0d0d}
+  .history-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .history-actions button{flex:1 1 110px}
+  .notice-box{margin-top:12px;padding:12px;border:1px solid var(--line-soft)!important;background:#101010;font-size:13px;color:var(--dim);line-height:1.6}
+  .notice-box.warn-box{border-color:var(--warn)!important;background:#1a0b0b;color:var(--ink)}
+  .notice-box[hidden]{display:none}
+  .impact-list{margin:8px 0 0;padding-left:18px;color:var(--dim);font-size:13px;line-height:1.6}
   button,input,select,textarea{font:inherit;color:inherit}
   button{min-height:44px;cursor:pointer;background:#111;padding:8px 14px;font-weight:500}
   button:active{transform:translateY(1px)}
@@ -473,7 +480,8 @@
     <button id="menu-home">ホーム</button>
     <button id="menu-auth">ログイン・新規登録</button>
     <button id="menu-history">過去の大会</button>
-    <button id="menu-save">この大会を保存して新しい部屋を開く</button>
+    <button id="menu-save">この大会を過去の大会に保存</button>
+    <button id="menu-new-room">新しい大会を始める</button>
     <a href="privacy.html">プライバシーポリシー</a>
     <a href="terms.html">利用規約</a>
   </nav>
@@ -483,7 +491,7 @@
   </div>
   <div class="drawer-account" id="drawer-user" hidden>
     <p class="drawer-user-email" id="drawer-user-email">—</p>
-    <button id="drawer-account-sync" class="ghost">クラウドへ保存</button>
+    <button id="drawer-account-sync" class="ghost">今すぐクラウドに同期</button>
     <button id="drawer-logout" class="danger" style="margin-top:8px">ログアウト</button>
     <button id="drawer-delete" class="ghost" style="margin-top:8px">アカウントを削除</button>
   </div>
@@ -531,12 +539,79 @@
     </div>
   </section>
   <section class="app-page" id="page-save">
-    <div class="app-page-header"><h1>大会を保存</h1><button id="save-back">キャンセル</button></div>
+    <div class="app-page-header"><h1>過去の大会に保存</h1><button id="save-back">キャンセル</button></div>
     <div class="box">
       <label for="save-name">保存名</label>
       <input id="save-name" type="text" maxlength="80" autocomplete="off" />
-      <p class="hint">現在の大会の参加者、席、ストラクチャー、賞金、順位、タイマー状態を保存します。</p>
-      <div class="row mt"><button class="primary" id="save-confirm">保存</button><button id="save-cancel">キャンセル</button></div>
+      <p class="hint">現在の大会の参加者・席・ストラクチャー・賞金・順位・タイマー状態を「過去の大会」に保存します。進行中の大会や子タイマーのURLはリセットされず、そのまま続きます。</p>
+      <div class="notice-box warn-box" id="save-cloud-note" hidden>
+        <div id="save-cloud-note-text"></div>
+        <div class="row mt">
+          <button type="button" class="ghost" id="save-close-local">端末保存のみで閉じる</button>
+        </div>
+      </div>
+      <div class="row mt"><button class="primary" id="save-confirm">保存する</button><button id="save-cancel">キャンセル</button></div>
+    </div>
+  </section>
+  <section class="app-page" id="page-new-room">
+    <div class="app-page-header"><h1>新しい大会を始める</h1><button id="new-room-back">キャンセル</button></div>
+    <div class="box">
+      <p class="hint" style="margin-top:0">新しい大会を開始すると、現在の進行データはリセットされます。</p>
+      <div class="notice-box">
+        <strong>消去・変更される内容</strong>
+        <ul class="impact-list">
+          <li>参加者一覧、席決め、エントリー締切（NO MORE ENTRY）、順位記録がすべて消えます</li>
+          <li>ADD-ON回数、賞金総額、手動変更した配分・入賞人数が初期状態に戻ります</li>
+          <li>タイマーは停止し、レベル1の開始前に戻ります（保存済みストラクチャーと1テーブルの席数は残ります）</li>
+          <li><strong>子タイマーの部屋と共有URL（QRコード）が新しくなり、参加者に配ったこれまでのURLは使えなくなります</strong></li>
+        </ul>
+      </div>
+      <div class="mt">
+        <label for="new-room-save-name">「保存して始める」場合の保存名</label>
+        <input id="new-room-save-name" type="text" maxlength="80" autocomplete="off" />
+      </div>
+      <div class="notice-box warn-box" id="new-room-cloud-note" hidden>
+        <div id="new-room-cloud-note-text"></div>
+        <div class="row mt">
+          <button type="button" class="primary" id="new-room-proceed-local">端末保存のみで新しい大会を始める</button>
+        </div>
+      </div>
+      <div class="row mt">
+        <button type="button" class="primary" id="new-room-save-start">保存して始める</button>
+        <button type="button" class="danger" id="new-room-discard-start">保存せずに始める</button>
+        <button type="button" class="ghost" id="new-room-cancel">キャンセル</button>
+      </div>
+    </div>
+  </section>
+  <section class="app-page" id="page-load-confirm">
+    <div class="app-page-header"><h1>過去の大会を読み込む</h1><button id="load-confirm-back">キャンセル</button></div>
+    <div class="box">
+      <div class="notice-box">
+        <strong id="load-target-title">—</strong>
+        <p id="load-target-meta" style="margin:6px 0 0"></p>
+      </div>
+      <div class="notice-box warn-box">
+        <strong>現在の大会は上書きされます</strong>
+        <ul class="impact-list">
+          <li>いま開いている大会の参加者・席・賞金・順位・タイマー状態は、選択した大会の内容で上書きされます</li>
+          <li>子タイマーの部屋と共有URL（QRコード）も新しく切り替わります（これまでの共有URLには送信されなくなるため、必要なら再共有してください）</li>
+        </ul>
+      </div>
+      <div class="mt" id="load-backup-box">
+        <label for="load-save-name">上書きする前に現在の大会を「過去の大会」へ保存する場合の保存名</label>
+        <input id="load-save-name" type="text" maxlength="80" autocomplete="off" />
+      </div>
+      <div class="notice-box warn-box" id="load-cloud-note" hidden>
+        <div id="load-cloud-note-text"></div>
+        <div class="row mt">
+          <button type="button" class="primary" id="load-proceed-local">端末保存のみで読み込む</button>
+        </div>
+      </div>
+      <div class="row mt">
+        <button type="button" class="primary" id="load-save-and-apply">現在の大会を保存して読み込む</button>
+        <button type="button" class="danger" id="load-apply-without-save">保存せずに読み込む</button>
+        <button type="button" class="ghost" id="load-cancel">キャンセル</button>
+      </div>
     </div>
   </section>
   <section class="app-page" id="page-history">
@@ -711,7 +786,7 @@
             <button class="primary" id="child-copy-url">URLをコピー</button>
             <button id="child-open">子タイマーを開く</button>
           </div>
-          <button class="danger mt" id="child-new-room">新しく部屋を作る（現在の大会を保存してから開始）</button>
+          <button class="danger mt" id="child-new-room">新しい大会を始める（新しく部屋を作る）</button>
           <p class="warn" id="child-share-warning" hidden></p>
         </div>
       </div>
@@ -1776,35 +1851,55 @@ function persistLocalTournamentHistory(list){
     return true;
   }catch(e){return false;}
 }
-function savedTournamentName(){
-  var structureName="";
-  var applied=state.timer.appliedStructureId?savedById(state.timer.appliedStructureId):null;
-  structureName=(applied&&applied.name)||state.timer.appliedStructureName||state.timer.name||"";
-  return (String(state.tournamentName||"").trim()||
-    String(structureName||"").trim()||
+function structureNameOfState(targetState){
+  var st=targetState||state;
+  var t=(st&&st.timer)||{};
+  var applied=null;
+  if(t.appliedStructureId&&Array.isArray(st&&st.savedStructures)){
+    st.savedStructures.forEach(function(sv){if(sv&&sv.id===t.appliedStructureId)applied=sv;});
+  }
+  return String((applied&&applied.name)||t.appliedStructureName||t.name||"").trim();
+}
+function savedTournamentName(targetState){
+  var st=targetState||state;
+  var structureName=structureNameOfState(st);
+  return (String((st&&st.tournamentName)||"").trim()||
+    structureName||
     "無題の大会");
 }
-function addLocalHistory(name){
+/* 同じ保存操作でクラウド送信に失敗してやり直したとき、同じ端末内レコードを更新して重複を防ぐ */
+function upsertLocalHistorySnapshot(name,targetState,reuseLocalId){
+  var snap=targetState||state;
   var list=localTournamentHistory();
-  var record={
-    id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),
-    name:String(name||"").trim()||savedTournamentName(),
-    saved_at:new Date().toISOString(),
-    tournament_name:state.tournamentName||"",
-    structure_name:(function(){
-      var applied=state.timer.appliedStructureId?savedById(state.timer.appliedStructureId):null;
-      return (applied&&applied.name)||state.timer.appliedStructureName||state.timer.name||"";
-    })(),
-    state:JSON.parse(JSON.stringify(state)),
+  var cleanName=String(name||"").trim()||savedTournamentName(snap);
+  var nowIso=new Date().toISOString();
+  var payload={
+    name:cleanName,
+    saved_at:nowIso,
+    tournament_name:String(snap.tournamentName||"").trim(),
+    structure_name:structureNameOfState(snap),
+    state:JSON.parse(JSON.stringify(snap)),
     source:"local"
   };
-  list.unshift(record);
-  if(!persistLocalTournamentHistory(list))throw new Error("local-storage-failed");
+  var existingIdx=-1;
+  if(reuseLocalId){
+    existingIdx=list.findIndex(function(r){return r&&r.id===reuseLocalId&&r.source!=="cloud";});
+  }
+  var record;
+  if(existingIdx>=0){
+    record=Object.assign({},list[existingIdx],payload,{id:reuseLocalId});
+    list[existingIdx]=record;
+  }else{
+    record=Object.assign({
+      id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2,8)
+    },payload);
+    list.unshift(record);
+  }
+  if(!persistLocalTournamentHistory(list))throw new Error("ブラウザの保存領域への書き込みに失敗しました");
   return record;
 }
-async function addHistoryRecord(name){
-  var localRecord=addLocalHistory(name);
-  if(!cloudClient||!cloudUser)return localRecord;
+async function syncLocalHistoryRecordToCloud(localRecord){
+  if(!cloudClient||!cloudUser)return {synced:false,record:localRecord,attempted:false};
   try{
     var result=await cloudClient.from(HISTORY_TABLE).insert({
       user_id:cloudUser.id,
@@ -1815,17 +1910,41 @@ async function addHistoryRecord(name){
       saved_at:localRecord.saved_at
     }).select("id,name,saved_at,tournament_name,structure_name,state").single();
     if(result.error)throw result.error;
-    result.data.source="cloud";
+    var cloudRecord=Object.assign({},result.data,{source:"cloud"});
     var list=localTournamentHistory();
-    var index=list.findIndex(function(r){return r.id===localRecord.id;});
+    var index=list.findIndex(function(r){return r&&r.id===localRecord.id;});
     if(index>=0){
-      list[index]=Object.assign({},result.data,{source:"cloud"});
+      list[index]=cloudRecord;
       persistLocalTournamentHistory(list);
     }
-    return Object.assign({},result.data,{source:"cloud"});
+    return {synced:true,record:cloudRecord,attempted:true};
   }catch(e){
-    throw new Error("クラウド大会保存に失敗しました。ローカル保存は維持されています");
+    console.error("[DEALTH history] Cloud history save failed",e);
+    return {synced:false,record:localRecord,attempted:true,error:e};
   }
+}
+async function saveSnapshotToHistory(name,targetState,reuseLocalId){
+  var localRecord=upsertLocalHistorySnapshot(name,targetState,reuseLocalId);
+  if(!cloudClient||!cloudUser){
+    return {ok:true,cloudSynced:false,cloudAttempted:false,localId:localRecord.id,record:localRecord};
+  }
+  var up=await syncLocalHistoryRecordToCloud(localRecord);
+  if(up.synced){
+    return {ok:true,cloudSynced:true,cloudAttempted:true,localId:null,record:up.record};
+  }
+  return {
+    ok:false,
+    cloudSynced:false,
+    cloudAttempted:true,
+    localId:localRecord.id,
+    record:localRecord,
+    message:"この端末の「過去の大会」には保存済みです。クラウドへの保存に失敗したため、もう一度押すとクラウドへの保存だけを再試行します（履歴は重複しません）。"
+  };
+}
+async function addHistoryRecord(name){
+  var res=await saveSnapshotToHistory(name,state,null);
+  if(!res.ok)throw new Error(res.message);
+  return res.record;
 }
 
 async function tournamentHistory(){
@@ -1839,9 +1958,15 @@ async function tournamentHistory(){
     if(result.error)throw result.error;
     var cloud=(result.data||[]).map(function(r){r.source="cloud";return r;});
     var seen={},merged=[];
-    cloud.concat(local).forEach(function(r){
+    /* まだクラウドへ送れていない端末限定の控え（source === "local"）だけ残し、
+       すでにクラウド化された記録はクラウド側を正として重複表示しない */
+    var unsyncedLocal=local.filter(function(r){return r&&r.source!=="cloud";});
+    unsyncedLocal.concat(cloud).forEach(function(r){
       var key=r.source==="cloud"?"cloud:"+r.id:"local:"+r.id;
       if(!seen[key]){seen[key]=true;merged.push(r);}
+    });
+    merged.sort(function(a,b){
+      return String(b.saved_at||"").localeCompare(String(a.saved_at||""));
     });
     return merged;
   }catch(e){
@@ -1865,17 +1990,26 @@ async function renderTournamentHistory(){
     list.innerHTML='<div class="empty">保存済み大会はありません</div>';
     return;
   }
+  var canSyncCloud=!!(cloudClient&&cloudUser);
   list.innerHTML=records.map(function(r){
     var safeName=esc(r.name||"無題の大会");
     var tournament=esc(r.tournament_name||"大会名なし");
     var structure=esc(r.structure_name||"ストラクチャー名なし");
     var date=esc(formatSavedAt(r.saved_at));
+    var isCloud=r.source==="cloud";
+    var badge=isCloud
+      ? '<span class="history-badge">クラウド保存済み</span>'
+      : '<span class="history-badge local">この端末のみ</span>';
+    var syncBtn=(!isCloud&&canSyncCloud)
+      ? '<button class="ghost" data-sync-tournament="'+esc(r.id)+'">クラウドへ保存</button>'
+      : '';
     return '<article class="history-card">'+
-      '<h2>'+safeName+'</h2>'+
+      '<div class="history-card-head"><h2>'+safeName+'</h2>'+badge+'</div>'+
       '<p>'+date+'</p>'+
       '<p>'+tournament+' / '+structure+'</p>'+
       '<div class="history-actions">'+
       '<button class="primary" data-load-tournament="'+esc(r.id)+'">読み込む</button>'+
+      syncBtn+
       '<button class="ghost" data-delete-tournament="'+esc(r.id)+'">削除</button>'+
       '</div></article>';
   }).join("");
@@ -1884,11 +2018,61 @@ async function renderTournamentHistory(){
       return r.id===btn.getAttribute("data-load-tournament");
     })[0]);});
   });
+  list.querySelectorAll("[data-sync-tournament]").forEach(function(btn){
+    btn.addEventListener("click",async function(){
+      var target=records.filter(function(r){return r.id===btn.getAttribute("data-sync-tournament");})[0];
+      if(!target)return;
+      btn.disabled=true;
+      var up=await syncLocalHistoryRecordToCloud(target);
+      btn.disabled=false;
+      if(up.synced){
+        toast("「"+(target.name||"無題の大会")+"」をクラウドへ保存しました");
+        renderTournamentHistory();
+      }else{
+        toast("クラウドへの保存に失敗しました。端末の保存は維持されています");
+      }
+    });
+  });
   list.querySelectorAll("[data-delete-tournament]").forEach(function(btn){
     btn.addEventListener("click",function(){deleteTournamentRecord(records.filter(function(r){
       return r.id===btn.getAttribute("data-delete-tournament");
     })[0]);});
   });
+}
+
+var pendingSaveLocalId=null;
+var pendingNewRoomLocalId=null;
+var pendingLoadContext=null;
+
+function rotateChildRoomAndPublish(needsReshare){
+  childSync=createSecureSyncConfig(!!needsReshare,activeTournamentName());
+  childPrivateKey=null;
+  syncEncryptionKey=null;
+  setupChildKeys().then(function(){
+    renderChildShare();
+    return publishChildNow();
+  }).catch(function(e){
+    childSyncError=e&&e.message?e.message:"安全な同期設定を作成できません";
+    renderChildShare();
+  });
+}
+function applyLoadedTournamentState(checkedState){
+  clearLoadRecoveryLock();
+  state=checkedState;
+  nextId=1;
+  state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
+  editingId=null;
+  closeNewTablePanel();
+  syncAutoCounts();
+  /* 既存の共有URLへ別大会の内容を送らないよう、先に署名鍵を外して新しい部屋へ切り替える */
+  childPrivateKey=null;
+  syncEncryptionKey=null;
+  save();
+  rotateChildRoomAndPublish(true);
+  renderAll();
+  pendingLoadContext=null;
+  showAppView("home");
+  toast("大会データを読み込みました（子タイマーURLを新しく発行しました）");
 }
 function loadTournamentRecord(record){
   var checked=validateExternalTournamentState(record&&record.state);
@@ -1896,24 +2080,41 @@ function loadTournamentRecord(record){
     toast("選択した大会データが壊れているため読み込めませんでした（進行中の大会はそのままです）");
     return false;
   }
-  if(!confirm("現在の大会データは上書きされる可能性があります。選択した大会を読み込みますか？"))return false;
-  try{
-    clearLoadRecoveryLock();
-    state=checked.state;
-    nextId=1;
-    state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
-    editingId=null;
-    closeNewTablePanel();
-    syncAutoCounts();
-    save();
-    renderAll();
-    showAppView("home");
-    toast("大会データを読み込みました");
-    return true;
-  }catch(e){
-    toast("大会データの読み込みに失敗しました");
-    return false;
+  pendingLoadContext={
+    record:record,
+    checkedState:checked.state,
+    pendingLocalId:null
+  };
+  showAppView("load-confirm");
+  return true;
+}
+async function confirmLoadTournament(saveCurrentFirst){
+  if(!pendingLoadContext)return;
+  if(saveCurrentFirst&&!(loadRecovery&&loadRecovery.fatal)){
+    var name=$("load-save-name").value.trim();
+    if(!name){toast("保存名を入力してください");$("load-save-name").focus();return;}
+    $("load-save-and-apply").disabled=true;
+    $("load-apply-without-save").disabled=true;
+    var res;
+    try{
+      res=await saveSnapshotToHistory(name,state,pendingLoadContext.pendingLocalId);
+    }catch(e){
+      $("load-save-and-apply").disabled=false;
+      $("load-apply-without-save").disabled=false;
+      toast(e.message||"現在の大会の保存に失敗しました");
+      return;
+    }
+    $("load-save-and-apply").disabled=false;
+    $("load-apply-without-save").disabled=false;
+    if(!res.ok){
+      pendingLoadContext.pendingLocalId=res.localId;
+      $("load-cloud-note-text").textContent=res.message;
+      $("load-cloud-note").hidden=false;
+      toast("端末には保存済みです。クラウド保存を再試行するか選んでください");
+      return;
+    }
   }
+  applyLoadedTournamentState(pendingLoadContext.checkedState);
 }
 async function deleteTournamentRecord(record){
   if(!record)return;
@@ -1932,6 +2133,7 @@ async function deleteTournamentRecord(record){
 }
 
 var previousAppView="home";
+var ALL_APP_PAGES=["page-auth","page-save","page-new-room","page-load-confirm","page-history"];
 function closeDrawer(){
   $("drawer").classList.remove("open");
   $("drawer-backdrop").classList.remove("open");
@@ -1944,41 +2146,115 @@ function openDrawer(){
 }
 function showAppView(view,remember){
   if(IS_CHILD)return;
-  if(remember!==false&&view!=="home")previousAppView=view;
-  ["page-auth","page-save","page-history","home-view"].forEach(function(id){
+  if(remember!==false&&view!=="home"&&view!=="load-confirm")previousAppView=view;
+  ALL_APP_PAGES.concat(["home-view"]).forEach(function(id){
     var el=$(id);
     if(el)el.hidden=false;
   });
   $("landing").hidden=true;
   $("page-auth").classList.toggle("on",view==="auth");
   $("page-save").classList.toggle("on",view==="save");
+  $("page-new-room").classList.toggle("on",view==="new-room");
+  $("page-load-confirm").classList.toggle("on",view==="load-confirm");
   $("page-history").classList.toggle("on",view==="history");
   $("home-view").style.display=view==="home"?"block":"none";
   closeDrawer();
   if(view==="history")renderTournamentHistory();
   if(view==="save"){
+    pendingSaveLocalId=null;
+    $("save-cloud-note").hidden=true;
     $("save-name").value=savedTournamentName();
+  }
+  if(view==="new-room"){
+    pendingNewRoomLocalId=null;
+    $("new-room-cloud-note").hidden=true;
+    $("new-room-save-name").value=savedTournamentName();
+  }
+  if(view==="load-confirm"&&pendingLoadContext){
+    var rec=pendingLoadContext.record;
+    var st=pendingLoadContext.checkedState;
+    $("load-target-title").textContent="選択した大会: "+(rec.name||"無題の大会");
+    var pCount=Array.isArray(st.players)?st.players.length:0;
+    var dateStr=formatSavedAt(rec.saved_at);
+    $("load-target-meta").textContent=(dateStr?dateStr+" / ":"")+
+      (rec.structure_name||structureNameOfState(st)||"ストラクチャー名なし")+
+      " / 参加者 "+pCount+"人";
+    var isFatalLock=!!(loadRecovery&&loadRecovery.fatal);
+    $("load-backup-box").hidden=isFatalLock;
+    $("load-save-and-apply").hidden=isFatalLock;
+    $("load-apply-without-save").textContent=isFatalLock?"この大会を読み込む":"保存せずに読み込む";
+    $("load-cloud-note").hidden=true;
+    $("load-save-name").value=savedTournamentName();
   }
   window.scrollTo({top:0,behavior:"smooth"});
 }
-function openSaveForNewRoom(){
+function openSaveCurrentPage(){
+  if(loadRecovery&&loadRecovery.fatal){
+    toast("保存データが壊れているため、まず「元のデータをファイルに書き出す」をご利用ください");
+    return;
+  }
   showAppView("save");
 }
-async function saveCurrentAndOpenNewRoom(){
+function openNewRoomPage(){
+  showAppView("new-room");
+}
+function openSaveForNewRoom(){
+  openNewRoomPage();
+}
+async function saveCurrentWithoutReset(){
   var name=$("save-name").value.trim();
   if(!name){toast("保存名を入力してください");$("save-name").focus();return;}
   $("save-confirm").disabled=true;
+  var res;
   try{
-    await addHistoryRecord(name);
+    res=await saveSnapshotToHistory(name,state,pendingSaveLocalId);
   }catch(e){
     $("save-confirm").disabled=false;
     toast(e.message||"大会の保存に失敗しました");
     return;
   }
   $("save-confirm").disabled=false;
+  if(!res.ok){
+    pendingSaveLocalId=res.localId;
+    $("save-cloud-note-text").textContent=res.message;
+    $("save-cloud-note").hidden=false;
+    toast("この端末の「過去の大会」には保存済みです（クラウド未同期）");
+    return;
+  }
+  pendingSaveLocalId=null;
+  $("save-cloud-note").hidden=true;
+  showAppView("home");
+  toast("進行中の大会を続けたまま「過去の大会」に保存しました");
+}
+async function startNewRoomFlow(saveFirst){
+  if(saveFirst&&!(loadRecovery&&loadRecovery.fatal)){
+    var name=$("new-room-save-name").value.trim();
+    if(!name){toast("保存名を入力してください");$("new-room-save-name").focus();return;}
+    $("new-room-save-start").disabled=true;
+    $("new-room-discard-start").disabled=true;
+    var res;
+    try{
+      res=await saveSnapshotToHistory(name,state,pendingNewRoomLocalId);
+    }catch(e){
+      $("new-room-save-start").disabled=false;
+      $("new-room-discard-start").disabled=false;
+      toast(e.message||"大会の保存に失敗しました");
+      return;
+    }
+    $("new-room-save-start").disabled=false;
+    $("new-room-discard-start").disabled=false;
+    if(!res.ok){
+      pendingNewRoomLocalId=res.localId;
+      $("new-room-cloud-note-text").textContent=res.message;
+      $("new-room-cloud-note").hidden=false;
+      toast("端末には保存済みです。クラウド保存を再試行するか選んでください");
+      return;
+    }
+  }
+  pendingNewRoomLocalId=null;
   resetTournamentForNewRoom();
   showAppView("home");
-  toast("大会を保存し、新しい部屋を開きました");
+  toast(saveFirst?"大会を保存し、新しい大会を始めました":"新しい大会を始めました");
 }
 
 function resetTournamentForNewRoom(){
@@ -2001,17 +2277,11 @@ function resetTournamentForNewRoom(){
   editingId=null;
   closeNewTablePanel();
   syncAutoCounts();
-  childSync=createSecureSyncConfig(true,name);
+  /* 新しい部屋へ切り替えるまで旧部屋に空データを送らないよう先に鍵を外す */
   childPrivateKey=null;
   syncEncryptionKey=null;
   save();
-  setupChildKeys().then(function(){
-    renderChildShare();
-    return publishChildNow();
-  }).catch(function(e){
-    childSyncError=e&&e.message?e.message:"安全な同期設定を作成できません";
-    renderChildShare();
-  });
+  rotateChildRoomAndPublish(true);
   renderAll();
 }
 async function loadCloudTournament(){
@@ -2093,6 +2363,9 @@ function clearLocalAccountData(){
     }
   }catch(e){}
   clearLoadRecoveryLock();
+  pendingSaveLocalId=null;
+  pendingNewRoomLocalId=null;
+  pendingLoadContext=null;
   state=load();
   nextId=1;
   editingId=null;
@@ -2310,14 +2583,40 @@ function bindAppNavigation(){
   $("menu-auth").addEventListener("click",function(){showAppView("auth");});
   $("drawer-login").addEventListener("click",function(){showAppView("auth");});
   $("menu-history").addEventListener("click",function(){showAppView("history");});
-  $("menu-save").addEventListener("click",openSaveForNewRoom);
+  $("menu-save").addEventListener("click",openSaveCurrentPage);
+  $("menu-new-room").addEventListener("click",openNewRoomPage);
   $("landing-login").addEventListener("click",function(){markLandingSeen();showAppView("auth");});
   $("landing-guest").addEventListener("click",function(){markLandingSeen();showAppView("home");});
   $("auth-back").addEventListener("click",function(){showAppView("home");});
   $("history-back").addEventListener("click",function(){showAppView("home");});
-  $("save-back").addEventListener("click",function(){showAppView(previousAppView==="save"?"home":previousAppView);});
-  $("save-cancel").addEventListener("click",function(){showAppView(previousAppView==="save"?"home":previousAppView);});
-  $("save-confirm").addEventListener("click",saveCurrentAndOpenNewRoom);
+  $("save-back").addEventListener("click",function(){showAppView("home");});
+  $("save-cancel").addEventListener("click",function(){showAppView("home");});
+  $("save-confirm").addEventListener("click",saveCurrentWithoutReset);
+  $("save-close-local").addEventListener("click",function(){
+    pendingSaveLocalId=null;
+    $("save-cloud-note").hidden=true;
+    showAppView("home");
+    toast("この端末の「過去の大会」に保存しました");
+  });
+  $("new-room-back").addEventListener("click",function(){showAppView("home");});
+  $("new-room-cancel").addEventListener("click",function(){showAppView("home");});
+  $("new-room-save-start").addEventListener("click",function(){startNewRoomFlow(true);});
+  $("new-room-discard-start").addEventListener("click",function(){startNewRoomFlow(false);});
+  $("new-room-proceed-local").addEventListener("click",function(){
+    pendingNewRoomLocalId=null;
+    $("new-room-cloud-note").hidden=true;
+    resetTournamentForNewRoom();
+    showAppView("home");
+    toast("端末に大会を保存し、新しい大会を始めました");
+  });
+  $("load-confirm-back").addEventListener("click",function(){pendingLoadContext=null;showAppView("history");});
+  $("load-cancel").addEventListener("click",function(){pendingLoadContext=null;showAppView("history");});
+  $("load-save-and-apply").addEventListener("click",function(){confirmLoadTournament(true);});
+  $("load-apply-without-save").addEventListener("click",function(){confirmLoadTournament(false);});
+  $("load-proceed-local").addEventListener("click",function(){
+    if(!pendingLoadContext)return;
+    applyLoadedTournamentState(pendingLoadContext.checkedState);
+  });
   var brand=document.querySelector(".brand-link");
   if(brand)brand.addEventListener("click",function(e){e.preventDefault();showAppView("home");});
   if($("recovery-export"))$("recovery-export").addEventListener("click",downloadBrokenRawData);
