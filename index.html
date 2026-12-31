@@ -646,6 +646,10 @@
         <label for="new-room-save-name">「保存して始める」場合の保存名</label>
         <input id="new-room-save-name" type="text" maxlength="80" autocomplete="off" />
       </div>
+      <div class="mt">
+        <label for="new-room-tournament-name">新しい大会の大会名（任意・後から共有欄でも変更できます）</label>
+        <input id="new-room-tournament-name" type="text" maxlength="80" autocomplete="off" />
+      </div>
       <div class="notice-box warn-box" id="new-room-cloud-note" hidden>
         <div id="new-room-cloud-note-text"></div>
         <div class="row mt">
@@ -852,8 +856,10 @@
 
     <div class="box" id="tm-share-panel">
       <h2><span class="num" style="margin:0 8px 0 0">03</span>CHILD TIMER — 共有</h2>
-      <p class="applied-line">大会名 <b id="share-tournament-name">ストラクチャーを選択してください</b></p>
-      <p class="hint">大会名には適用中のストラクチャー名を使用します。</p>
+      <label for="tournament-name-input">大会名</label>
+      <input id="tournament-name-input" type="text" maxlength="80" placeholder="未入力時: 例" autocomplete="off" />
+      <p class="applied-line mt">表示中の大会名 <b id="share-tournament-name">ストラクチャーを選択してください</b></p>
+      <p class="hint">未入力のときは適用中のストラクチャー名を表示します。大会名を途中で変えても、配布済みの子タイマーURLは変わりません。</p>
       <div class="share-grid">
         <div class="qr-box" id="child-qr" aria-label="子タイマーのQRコード"></div>
         <div class="share-side">
@@ -1094,6 +1100,7 @@ var storageWriteBlocked = false;
 function defaultState(){
   return {
     tournamentName: "",
+    tournamentNameManual: false,
     players: [],              // {id, no, name, busted, rebuys, busts} nameが空なら通し番号(no)が名前代わり
     nextNo: 1,                // 次に付ける通し番号（削除しても再利用しない）
     seatsPerTable: 9,
@@ -1442,6 +1449,29 @@ function parseTournamentState(rawInput, options){
       });
       parsed.timer.appliedStructureId = match ? match.id : null;
       if(match) parsed.timer.appliedStructureName = match.name;
+    }
+
+    /* 大会名の整合・旧データ移行:
+       旧バージョンでストラクチャー名や初期値("例"等)が自動コピーされていた場合は未入力("")へ戻し、
+       独自に入力された大会名だけを保持する */
+    var trimmedTName = String(parsed.tournamentName || "").trim();
+    if(typeof src.tournamentNameManual === "boolean"){
+      parsed.tournamentNameManual = src.tournamentNameManual && !!trimmedTName;
+      parsed.tournamentName = parsed.tournamentNameManual ? trimmedTName : "";
+    }else{
+      var autoNames = {"": true, "例": true, "ポーカートーナメント": true, "BPT 2027 WINTER — MAIN EVENT": true};
+      if(parsed.timer.appliedStructureName) autoNames[parsed.timer.appliedStructureName.trim()] = true;
+      if(parsed.timer.name) autoNames[parsed.timer.name.trim()] = true;
+      parsed.savedStructures.forEach(function(sv){
+        if(sv && sv.name) autoNames[sv.name.trim()] = true;
+      });
+      if(!trimmedTName || autoNames[trimmedTName]){
+        parsed.tournamentName = "";
+        parsed.tournamentNameManual = false;
+      }else{
+        parsed.tournamentName = trimmedTName;
+        parsed.tournamentNameManual = true;
+      }
     }
 
     /* 編集中のストラクチャー下書き */
@@ -2061,11 +2091,7 @@ function structureNameOfState(targetState){
   return String((applied&&applied.name)||t.appliedStructureName||t.name||"").trim();
 }
 function savedTournamentName(targetState){
-  var st=targetState||state;
-  var structureName=structureNameOfState(st);
-  return (String((st&&st.tournamentName)||"").trim()||
-    structureName||
-    "無題の大会");
+  return activeTournamentName(targetState);
 }
 /* 同じ保存操作でクラウド送信に失敗してやり直したとき、同じ端末内レコードを更新して重複を防ぐ */
 function upsertLocalHistorySnapshot(name,targetState,reuseLocalId){
@@ -2076,7 +2102,7 @@ function upsertLocalHistorySnapshot(name,targetState,reuseLocalId){
   var payload={
     name:cleanName,
     saved_at:nowIso,
-    tournament_name:String(snap.tournamentName||"").trim(),
+    tournament_name:activeTournamentName(snap),
     structure_name:structureNameOfState(snap),
     state:JSON.parse(JSON.stringify(snap)),
     source:"local"
@@ -2192,10 +2218,18 @@ async function renderTournamentHistory(){
   }
   var canSyncCloud=!!(cloudClient&&cloudUser);
   list.innerHTML=records.map(function(r){
-    var safeName=esc(r.name||"無題の大会");
-    var tournament=esc(r.tournament_name||"大会名なし");
+    var rawSaveName=String(r.name||"").trim();
+    var rawTName=String(r.tournament_name||"").trim();
+    var primaryTitle=rawSaveName||rawTName||"無題の大会";
+    var safeTitle=esc(primaryTitle);
     var structure=esc(r.structure_name||"ストラクチャー名なし");
     var date=esc(formatSavedAt(r.saved_at));
+    var metaParts=[];
+    if(rawTName&&rawSaveName&&rawTName!==rawSaveName){
+      metaParts.push("大会名: "+esc(rawTName));
+    }
+    metaParts.push("ストラクチャー: "+structure);
+    if(date)metaParts.push(date);
     var isCloud=r.source==="cloud";
     var badge=isCloud
       ? '<span class="history-badge">クラウド保存済み</span>'
@@ -2204,9 +2238,8 @@ async function renderTournamentHistory(){
       ? '<button class="ghost" data-sync-tournament="'+esc(r.id)+'">クラウドへ保存</button>'
       : '';
     return '<article class="history-card">'+
-      '<div class="history-card-head"><h2>'+safeName+'</h2>'+badge+'</div>'+
-      '<p>'+date+'</p>'+
-      '<p>'+tournament+' / '+structure+'</p>'+
+      '<div class="history-card-head"><h2>'+safeTitle+'</h2>'+badge+'</div>'+
+      '<p>'+metaParts.join(" ・ ")+'</p>'+
       '<div class="history-actions">'+
       '<button class="primary" data-load-tournament="'+esc(r.id)+'">読み込む</button>'+
       syncBtn+
@@ -2579,6 +2612,8 @@ function showAppView(view,remember){
     pendingNewRoomLocalId=null;
     $("new-room-cloud-note").hidden=true;
     $("new-room-save-name").value=savedTournamentName();
+    $("new-room-tournament-name").value="";
+    $("new-room-tournament-name").placeholder="未入力時: "+(structureNameOfState(state)||"ポーカートーナメント");
   }
   if(view==="load-confirm"&&pendingLoadContext){
     var rec=pendingLoadContext.record;
@@ -2637,6 +2672,7 @@ async function saveCurrentWithoutReset(){
   toast("進行中の大会を続けたまま「過去の大会」に保存しました");
 }
 async function startNewRoomFlow(saveFirst){
+  var nextName=$("new-room-tournament-name")?$("new-room-tournament-name").value:"";
   if(saveFirst&&!(loadRecovery&&loadRecovery.fatal)){
     var name=$("new-room-save-name").value.trim();
     if(!name){toast("保存名を入力してください");$("new-room-save-name").focus();return;}
@@ -2662,15 +2698,16 @@ async function startNewRoomFlow(saveFirst){
     }
   }
   pendingNewRoomLocalId=null;
-  resetTournamentForNewRoom();
+  resetTournamentForNewRoom(nextName);
   showAppView("home");
   toast(saveFirst?"大会を保存し、新しい大会を始めました":"新しい大会を始めました");
 }
 
-function resetTournamentForNewRoom(){
+function resetTournamentForNewRoom(nextTournamentName){
   clearLoadRecoveryLock();
-  var name=activeTournamentName();
-  state.tournamentName=name;
+  var nextClean=String(nextTournamentName||"").trim();
+  state.tournamentName=nextClean;
+  state.tournamentNameManual=!!nextClean;
   state.players=[];
   state.nextNo=1;
   state.tables=[];
@@ -3159,9 +3196,10 @@ function bindAppNavigation(){
   $("new-room-save-start").addEventListener("click",function(){startNewRoomFlow(true);});
   $("new-room-discard-start").addEventListener("click",function(){startNewRoomFlow(false);});
   $("new-room-proceed-local").addEventListener("click",function(){
+    var nextName=$("new-room-tournament-name")?$("new-room-tournament-name").value:"";
     pendingNewRoomLocalId=null;
     $("new-room-cloud-note").hidden=true;
-    resetTournamentForNewRoom();
+    resetTournamentForNewRoom(nextName);
     showAppView("home");
     toast("端末に大会を保存し、新しい大会を始めました");
   });
@@ -3995,10 +4033,24 @@ function savedById(id){
   (state.savedStructures || []).forEach(function(sv){ if(sv.id === id) found = sv; });
   return found;
 }
-function activeTournamentName(){
-  var t = state.timer;
-  var applied = t.appliedStructureId ? savedById(t.appliedStructureId) : null;
-  return (applied && applied.name) || t.appliedStructureName || t.name || "ポーカートーナメント";
+function activeTournamentName(targetState){
+  var st = targetState || state;
+  var manual = String((st && st.tournamentName) || "").trim();
+  if(manual) return manual;
+  return structureNameOfState(st) || "ポーカートーナメント";
+}
+function syncTournamentNameUI(){
+  var effective = activeTournamentName();
+  var fallback = structureNameOfState(state) || "ポーカートーナメント";
+  var shareName = $("share-tournament-name");
+  if(shareName) shareName.textContent = effective;
+  var inp = $("tournament-name-input");
+  if(inp){
+    inp.placeholder = "未入力時: " + fallback;
+    if(document.activeElement !== inp){
+      inp.value = state.tournamentName || "";
+    }
+  }
 }
 /* 保存・適用できる形か。問題なければ空文字 */
 function structureIssue(levels){
@@ -4912,7 +4964,7 @@ function renderResults(){
 }
 function renderAll(){
   renderStats(); renderEntryClose(); renderPlayers(); renderSeats();
-  renderTimer(); renderTimerStructure();
+  renderTimer(); renderTimerStructure(); syncTournamentNameUI();
   renderPayout(); renderStructure(); renderResults();
 }
 
@@ -5151,6 +5203,24 @@ $("tm-structure-select").addEventListener("change", function(){
 });
 $("tm-edit-structure").addEventListener("click", function(){
   document.querySelector('nav.tabs button[data-tab="structure"]').click();
+});
+$("tournament-name-input").addEventListener("input", function(){
+  state.tournamentName = this.value;
+  state.tournamentNameManual = !!this.value.trim();
+  save();
+  renderTimer();
+  syncTournamentNameUI();
+});
+$("tournament-name-input").addEventListener("change", function(){
+  state.tournamentName = this.value.trim();
+  state.tournamentNameManual = !!state.tournamentName;
+  this.value = state.tournamentName;
+  save();
+  renderTimer();
+  syncTournamentNameUI();
+});
+$("tournament-name-input").addEventListener("keydown", function(e){
+  if(e.key === "Enter") this.blur();
 });
 /* ペイアウト */
 /* 打っている途中から配分金額を更新する */
@@ -5761,7 +5831,7 @@ function childViewerURL(){
 function renderChildShare(){
   var url = childViewerURL();
   var link = $("child-url"), warning = $("child-share-warning"), qr = $("child-qr");
-  $("share-tournament-name").textContent=activeTournamentName();
+  syncTournamentNameUI();
   link.textContent = url || "HTTP/HTTPSで公開したページのURLが必要です";
   var messages=[];
   if(childSync.needsReshare)messages.push("同期方式を安全化しました。以前の子タイマーURLは使用できません。新しいURLを再共有してください。以前のトピックに送信済みのデータは、この変更では削除されません。");
