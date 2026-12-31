@@ -2,12 +2,18 @@
 
 /* バージョンを上げると新しいキャッシュが作られ、運営画面に「新しい版に切り替え」バナーが出る。
    進行中の大会の途中で勝手にリロードしないよう、installでは skipWaiting() を呼ばない。 */
-var CACHE_VERSION = "dealth-shell-v1";
+/* css/・js/・index.html のどれかを変えたら、この番号と index.html の ?v= を同じ値に上げる。
+   ?v= を付けるのは、CDNに残った古いファイルと新しい index.html が混ざるのを防ぐため。 */
+var ASSET_VERSION = "2";
+var CACHE_VERSION = "dealth-shell-v" + ASSET_VERSION;
 var FONT_CACHE = "dealth-fonts-v1";
 
 var PRECACHE_PATHS = [
   "./",
   "./index.html",
+  "./css/app.css?v=" + ASSET_VERSION,
+  "./js/https-redirect.js?v=" + ASSET_VERSION,
+  "./js/app.js?v=" + ASSET_VERSION,
   "./privacy.html",
   "./terms.html",
   "./manifest.webmanifest",
@@ -74,6 +80,10 @@ function resolveSameOriginCacheKey(url, isNavigate){
   }
   if(isNavigate && rel && rel.indexOf(".") < 0){
     return "./index.html";
+  }
+  /* css/ と js/ は版ごとに別のファイルとして扱う */
+  if(rel && (rel.indexOf("./css/") === 0 || rel.indexOf("./js/") === 0)){
+    return rel + url.search;
   }
   return rel;
 }
