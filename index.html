@@ -530,6 +530,13 @@
     <span>クラウドとこの端末で大会データが異なっています（自動同期を停止中）。</span>
     <button type="button" class="mini primary" id="conflict-banner-open">見比べて選ぶ</button>
   </div>
+  <div class="conflict-banner" id="recovery-unfinished-banner" role="alert" hidden>
+    <span>パスワードはまだ変更されていません（元のパスワードのままです）。</span>
+    <div class="row" style="flex:none">
+      <button type="button" class="mini primary" id="recovery-reopen-btn">新しいパスワードを設定</button>
+      <button type="button" class="mini ghost" id="recovery-dismiss-btn">閉じる</button>
+    </div>
+  </div>
   <section class="app-page" id="page-conflict">
     <div class="app-page-header"><h1>クラウドと端末のデータ選択</h1><button id="conflict-back">後で決める</button></div>
     <div class="box">
@@ -582,6 +589,29 @@
         <a href="terms.html">利用規約</a>
         <a href="privacy.html">プライバシーポリシー</a>
       </nav>
+    </div>
+  </section>
+  <section class="app-page auth-page" id="page-recovery">
+    <div class="app-page-header"><h1>新しいパスワードを設定</h1><button id="recovery-back">閉じる</button></div>
+    <div class="box" id="recovery-form-box">
+      <p class="hint" style="margin-top:0">新しいパスワード（8文字以上）を入力してください。変更すると、ほかの端末のログインは自動でログアウトされます。途中で閉じた場合、パスワードは変更されません。</p>
+      <p class="account-status" id="recovery-account-email"></p>
+      <label for="recovery-password">新しいパスワード（8文字以上）</label>
+      <input id="recovery-password" type="password" autocomplete="new-password" minlength="8" />
+      <label for="recovery-password-confirm">新しいパスワード（確認）</label>
+      <input id="recovery-password-confirm" type="password" autocomplete="new-password" minlength="8" />
+      <div class="notice-box warn-box" id="recovery-submit-error" role="alert" hidden></div>
+      <div class="row mt">
+        <button type="button" class="primary" id="recovery-submit">新しいパスワードに変更する</button>
+        <button type="button" class="ghost" id="recovery-cancel">変更せずに閉じる</button>
+      </div>
+    </div>
+    <div class="box" id="recovery-error-box" hidden>
+      <div class="notice-box warn-box" id="recovery-link-error-text" role="alert"></div>
+      <div class="row mt">
+        <button type="button" class="primary" id="recovery-go-auth">ログイン画面でリセットメールを送る</button>
+        <button type="button" class="ghost" id="recovery-error-close">閉じる</button>
+      </div>
     </div>
   </section>
   <section class="app-page" id="page-save">
@@ -1832,19 +1862,70 @@ function statesEquivalent(a,b){
 function currentLocalState(){
   try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"null");}catch(e){return null;}
 }
+var initialAuthCallback=null;
+var authCallbackInProgress=false;
+var passwordRecoveryActive=false;
+var passwordRecoveryUnfinished=false;
+var recoverySubmitInFlight=false;
+
+function captureInitialAuthCallback(){
+  var sp=new URLSearchParams(location.search);
+  var isChildUrl=sp.has("room");
+  var hp=(!isChildUrl&&location.hash)?new URLSearchParams(location.hash.replace(/^#/,"")):new URLSearchParams();
+  var error=sp.get("error")||hp.get("error")||"";
+  var errorCode=sp.get("error_code")||hp.get("error_code")||"";
+  var errorDescription=sp.get("error_description")||hp.get("error_description")||"";
+  var code=(!isChildUrl&&sp.get("code"))||"";
+  var tokenHash=(!isChildUrl&&sp.get("token_hash"))||"";
+  var type=sp.get("type")||hp.get("type")||"";
+  var hasError=!!(error||errorCode||errorDescription);
+  var hasUrlCallback=!isChildUrl&&!!(hasError||code||tokenHash||type==="recovery");
+  return {
+    hasError:hasError,
+    hasUrlCallback:hasUrlCallback,
+    error:error,
+    errorCode:errorCode,
+    errorDescription:errorDescription,
+    code:code,
+    tokenHash:tokenHash,
+    type:type
+  };
+}
+function stripAuthCallbackParamsFromUrl(){
+  try{
+    var sp=new URLSearchParams(location.search);
+    ["code","token_hash","type","error","error_code","error_description"].forEach(function(k){sp.delete(k);});
+    var nextSearch=sp.toString();
+    var nextHash=location.hash;
+    if(nextHash&&/(?:^|[&#])(?:error|error_code|error_description|access_token|refresh_token|type)=/.test(nextHash)){
+      nextHash="";
+    }
+    var nextUrl=location.pathname+(nextSearch?"?"+nextSearch:"")+nextHash;
+    history.replaceState({},document.title,nextUrl);
+  }catch(e){}
+}
 function initCloudClient(){
   if(cloudClient)return true;
   if(!dealthCloudConfigured())return false;
   try{
+    if(!initialAuthCallback)initialAuthCallback=captureInitialAuthCallback();
+    if(initialAuthCallback.hasUrlCallback)authCallbackInProgress=true;
     cloudClient=window.supabase.createClient(dealthConfig().url,dealthConfig().anonKey,{
       auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,
         /* この端末で始めたログインだけをURLから受け付ける */
         flowType:"pkce"}
     });
-    cloudClient.auth.onAuthStateChange(function(event){
+    cloudClient.auth.onAuthStateChange(function(event,session){
+      if(event==="PASSWORD_RECOVERY"){
+        authCallbackInProgress=false;
+        enterPasswordRecoveryMode(session&&session.user);
+        handleLoginState(event);
+        return;
+      }
       if(event==="SIGNED_OUT"){
         checkedCloudUserId=null;
         clearCloudConflictState();
+        clearPasswordRecoveryState();
         /* 別のタブでのログアウトなど、この画面の操作以外でログインが切れた場合も、
            クラウドに保存済みなら端末から消す（ログインし直せば戻せる）。
            保存できていない変更がある間は、大会中のデータを失わないよう残して知らせる */
@@ -1864,6 +1945,7 @@ function initCloudClient(){
     });
     return true;
   }catch(e){
+    authCallbackInProgress=false;
     setCloudStatus("failed","クラウド設定エラー");
     return false;
   }
@@ -2246,7 +2328,7 @@ async function deleteTournamentRecord(record){
 }
 
 var previousAppView="home";
-var ALL_APP_PAGES=["page-conflict","page-auth","page-save","page-new-room","page-load-confirm","page-history"];
+var ALL_APP_PAGES=["page-conflict","page-auth","page-recovery","page-save","page-new-room","page-load-confirm","page-history"];
 function closeDrawer(){
   $("drawer").classList.remove("open");
   $("drawer-backdrop").classList.remove("open");
@@ -2256,6 +2338,138 @@ function openDrawer(){
   $("drawer").classList.add("open");
   $("drawer-backdrop").classList.add("open");
   $("drawer").setAttribute("aria-hidden","false");
+}
+function renderPasswordRecoveryBanner(){
+  var banner=$("recovery-unfinished-banner");
+  if(banner)banner.hidden=!passwordRecoveryUnfinished||IS_CHILD;
+}
+function clearPasswordRecoveryInputs(){
+  if($("recovery-password"))$("recovery-password").value="";
+  if($("recovery-password-confirm"))$("recovery-password-confirm").value="";
+}
+function clearPasswordRecoveryState(){
+  passwordRecoveryActive=false;
+  passwordRecoveryUnfinished=false;
+  clearPasswordRecoveryInputs();
+  if($("recovery-submit-error")){
+    $("recovery-submit-error").hidden=true;
+    $("recovery-submit-error").textContent="";
+  }
+  renderPasswordRecoveryBanner();
+}
+function describeAuthCallbackError(cb){
+  var code=String((cb&&cb.errorCode)||"").toLowerCase();
+  var desc=String((cb&&cb.errorDescription)||"").replace(/\+/g," ").trim();
+  if(code==="otp_expired"||/expired|invalid/i.test(desc)){
+    return "パスワードリセット用リンクの有効期限が切れているか、すでに使用されています。もう一度「パスワードをリセット」からメールを送信してください。";
+  }
+  return "認証リンクを処理できませんでした"+(desc?"（"+desc+"）":"")+"。もう一度「パスワードをリセット」からメールを送信してください。";
+}
+function describeRecoveryUpdateError(err){
+  var code=String((err&&err.code)||"").toLowerCase();
+  var msg=String((err&&err.message)||"").trim();
+  if(code==="same_password"||/different from the old password/i.test(msg)){
+    return "現在のパスワードと同じものは設定できません。別の新しいパスワードを入力してください。";
+  }
+  if(code==="weak_password"||/at least/i.test(msg)){
+    return "パスワードの条件を満たしていません（8文字以上で入力してください）。";
+  }
+  if(/session|jwt|token|expired|unauthorized/i.test(msg)){
+    return "リセット用セッションの有効期限が切れました。ログイン画面からもう一度パスワードリセットメールを送信してください。";
+  }
+  return msg||"パスワードの変更に失敗しました。接続を確認してもう一度お試しください。";
+}
+function enterPasswordRecoveryMode(user){
+  passwordRecoveryActive=true;
+  passwordRecoveryUnfinished=false;
+  renderPasswordRecoveryBanner();
+  markLandingSeen();
+  if($("recovery-form-box"))$("recovery-form-box").hidden=false;
+  if($("recovery-error-box"))$("recovery-error-box").hidden=true;
+  if($("recovery-submit-error")){
+    $("recovery-submit-error").hidden=true;
+    $("recovery-submit-error").textContent="";
+  }
+  var email=(user&&user.email)||(cloudUser&&cloudUser.email)||"";
+  if($("recovery-account-email")){
+    $("recovery-account-email").textContent=email?"対象アカウント: "+email:"";
+  }
+  clearPasswordRecoveryInputs();
+  showAppView("recovery",false);
+}
+function openPasswordRecoveryError(message){
+  passwordRecoveryActive=false;
+  passwordRecoveryUnfinished=false;
+  renderPasswordRecoveryBanner();
+  markLandingSeen();
+  if($("recovery-form-box"))$("recovery-form-box").hidden=true;
+  if($("recovery-error-box"))$("recovery-error-box").hidden=false;
+  if($("recovery-link-error-text"))$("recovery-link-error-text").textContent=message;
+  showAppView("recovery",false);
+}
+async function submitPasswordRecovery(){
+  if(!cloudClient||recoverySubmitInFlight)return;
+  var pw=$("recovery-password").value;
+  var pw2=$("recovery-password-confirm").value;
+  var errBox=$("recovery-submit-error");
+  function showFormError(msg){
+    if(errBox){errBox.textContent=msg;errBox.hidden=false;}
+    toast(msg);
+  }
+  if(pw.length<8){
+    showFormError("8文字以上の新しいパスワードを入力してください");
+    $("recovery-password").focus();
+    return;
+  }
+  if(pw!==pw2){
+    showFormError("確認用のパスワードが一致しません");
+    $("recovery-password-confirm").focus();
+    return;
+  }
+  if(errBox){errBox.hidden=true;errBox.textContent="";}
+  recoverySubmitInFlight=true;
+  $("recovery-submit").disabled=true;
+  $("recovery-cancel").disabled=true;
+  try{
+    var res=await cloudClient.auth.updateUser({password:pw});
+    if(res.error)throw res.error;
+    /* ほかの端末のログインをすべて無効化し、この端末だけログイン状態を維持する */
+    try{
+      var signOutOthers=await cloudClient.auth.signOut({scope:"others"});
+      if(signOutOthers&&signOutOthers.error){
+        console.warn("[DEALTH password recovery] signOut(others) error",signOutOthers.error);
+      }
+    }catch(e2){
+      console.warn("[DEALTH password recovery] signOut(others) failed",e2);
+    }
+    clearPasswordRecoveryState();
+    showAppView("home",false);
+    toast("新しいパスワードに変更し、ほかの端末からログアウトしました");
+    await handleLoginState("RECOVERY_DONE");
+  }catch(err){
+    showFormError(describeRecoveryUpdateError(err));
+  }finally{
+    recoverySubmitInFlight=false;
+    $("recovery-submit").disabled=false;
+    $("recovery-cancel").disabled=false;
+  }
+}
+async function cancelPasswordRecovery(){
+  if(recoverySubmitInFlight)return;
+  var wasFormMode=$("recovery-form-box")&&!$("recovery-form-box").hidden;
+  clearPasswordRecoveryInputs();
+  passwordRecoveryActive=false;
+  if(wasFormMode&&cloudUser){
+    passwordRecoveryUnfinished=true;
+    renderPasswordRecoveryBanner();
+    showAppView("home",false);
+    toast("パスワードはまだ変更されていません（元のパスワードのままです）");
+    await handleLoginState("RECOVERY_DEFERRED");
+  }else{
+    passwordRecoveryUnfinished=false;
+    renderPasswordRecoveryBanner();
+    showAppView("home",false);
+  }
 }
 function summarizeTournamentForConflict(rawState,updatedAtIso){
   var parsed=parseTournamentState(rawState);
@@ -2334,7 +2548,7 @@ function clearCloudConflictState(){
 }
 function showAppView(view,remember){
   if(IS_CHILD)return;
-  if(remember!==false&&view!=="home"&&view!=="load-confirm"&&view!=="conflict")previousAppView=view;
+  if(remember!==false&&view!=="home"&&view!=="load-confirm"&&view!=="conflict"&&view!=="recovery")previousAppView=view;
   ALL_APP_PAGES.concat(["home-view"]).forEach(function(id){
     var el=$(id);
     if(el)el.hidden=false;
@@ -2342,6 +2556,7 @@ function showAppView(view,remember){
   $("landing").hidden=true;
   $("page-conflict").classList.toggle("on",view==="conflict");
   $("page-auth").classList.toggle("on",view==="auth");
+  $("page-recovery").classList.toggle("on",view==="recovery");
   $("page-save").classList.toggle("on",view==="save");
   $("page-new-room").classList.toggle("on",view==="new-room");
   $("page-load-confirm").classList.toggle("on",view==="load-confirm");
@@ -2598,6 +2813,7 @@ function clearLocalAccountData(){
   cloudUser=null;
   checkedCloudUserId=null;
   clearCloudConflictState();
+  clearPasswordRecoveryState();
   [STORAGE_KEY,LOCAL_META_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY].forEach(function(key){
     try{localStorage.removeItem(key);}catch(e){}
   });
@@ -2656,6 +2872,11 @@ async function handleLoginState(authEvent){
     $("drawer-guest").hidden=true;
     $("drawer-user").hidden=false;
     $("drawer-user-email").textContent=session.user.email||session.user.id;
+    if(passwordRecoveryActive&&$("recovery-account-email")){
+      $("recovery-account-email").textContent=session.user.email?"対象アカウント: "+session.user.email:"";
+    }
+    /* パスワード再設定の入力画面を出している間やURL認証処理中は、クラウドと端末の確認を重ねて出さない */
+    if(passwordRecoveryActive||authCallbackInProgress)return;
     /* 起動時とログイン直後（別ユーザーへの切り替えを含む）だけ確認し、
        トークン自動更新やタブ復帰のたびに確認を出さない */
     if(isNewUserCheck&&authEvent!=="TOKEN_REFRESHED"&&authEvent!=="USER_UPDATED"){
@@ -2747,7 +2968,7 @@ function bindAccountUI(){
       redirectTo:location.origin+location.pathname
     });
     if(result.error)toast(result.error.message||"リセットメールを送信できませんでした");
-    else toast("パスワードリセットメールを送信しました");
+    else toast("パスワードリセットメールを送信しました（このブラウザでメールのリンクを開いてください）");
   });
   if($("drawer-logout"))$("drawer-logout").addEventListener("click",async function(){
     var logoutButton=$("drawer-logout");
@@ -2828,8 +3049,51 @@ async function initAccount(){
     setMigrationStatus("クラウド設定待ち / ローカル保存中");
     return;
   }
+  if(!initialAuthCallback)initialAuthCallback=captureInitialAuthCallback();
   if(!initCloudClient())return;
-  await handleLoginState();
+  var cb=initialAuthCallback;
+  if(cb&&cb.hasError){
+    authCallbackInProgress=false;
+    stripAuthCallbackParamsFromUrl();
+    openPasswordRecoveryError(describeAuthCallbackError(cb));
+    await handleLoginState("INIT");
+    return;
+  }
+  if(cb&&cb.tokenHash&&cb.type==="recovery"){
+    stripAuthCallbackParamsFromUrl();
+    try{
+      var otpRes=await cloudClient.auth.verifyOtp({token_hash:cb.tokenHash,type:"recovery"});
+      authCallbackInProgress=false;
+      if(otpRes.error||!(otpRes.data&&otpRes.data.session)){
+        openPasswordRecoveryError("パスワードリセット用リンクの有効期限が切れているか、すでに使用されています。もう一度「パスワードをリセット」からメールを送信してください。");
+      }else{
+        enterPasswordRecoveryMode(otpRes.data.user);
+      }
+    }catch(e){
+      authCallbackInProgress=false;
+      openPasswordRecoveryError("パスワードリセット用リンクの確認に失敗しました。もう一度「パスワードをリセット」からメールを送信してください。");
+    }
+    await handleLoginState("INIT");
+    return;
+  }
+  if(cb&&cb.code){
+    var sessRes=null;
+    try{sessRes=await cloudClient.auth.getSession();}catch(e){}
+    /* GoTrueClientがURLコード交換の直後に setTimeout(..., 0) で送る PASSWORD_RECOVERY を先に受け取る */
+    await new Promise(function(r){setTimeout(r,50);});
+    authCallbackInProgress=false;
+    var hasSession=!!(sessRes&&sessRes.data&&sessRes.data.session);
+    if(!hasSession&&!passwordRecoveryActive){
+      stripAuthCallbackParamsFromUrl();
+      openPasswordRecoveryError(
+        "リンクから認証を引き継げませんでした。パスワードリセットのメールを頼んだブラウザと別のブラウザ（またはメールアプリ内のブラウザ）で開いた場合は完了できません。メールを送信したブラウザでこのリンクを開き直すか、今お使いのブラウザで「パスワードをリセット」からメールを送り直してください（リンクの有効期限切れの場合も同様です）。"
+      );
+      await handleLoginState("INIT");
+      return;
+    }
+  }
+  authCallbackInProgress=false;
+  await handleLoginState("INIT");
 }
 
 function markLandingSeen(){
@@ -2848,6 +3112,25 @@ function bindAppNavigation(){
   $("landing-login").addEventListener("click",function(){markLandingSeen();showAppView("auth");});
   $("landing-guest").addEventListener("click",function(){markLandingSeen();showAppView("home");});
   $("auth-back").addEventListener("click",function(){showAppView("home");});
+  $("recovery-back").addEventListener("click",cancelPasswordRecovery);
+  $("recovery-cancel").addEventListener("click",cancelPasswordRecovery);
+  $("recovery-submit").addEventListener("click",submitPasswordRecovery);
+  $("recovery-go-auth").addEventListener("click",function(){
+    clearPasswordRecoveryState();
+    setAuthMode("login");
+    showAppView("auth");
+  });
+  $("recovery-error-close").addEventListener("click",function(){
+    clearPasswordRecoveryState();
+    showAppView("home");
+  });
+  $("recovery-reopen-btn").addEventListener("click",function(){
+    enterPasswordRecoveryMode(cloudUser);
+  });
+  $("recovery-dismiss-btn").addEventListener("click",function(){
+    passwordRecoveryUnfinished=false;
+    renderPasswordRecoveryBanner();
+  });
   $("history-back").addEventListener("click",function(){showAppView("home");});
   $("save-back").addEventListener("click",function(){showAppView("home");});
   $("save-cancel").addEventListener("click",function(){showAppView("home");});
@@ -2913,11 +3196,12 @@ function bindAppNavigation(){
 }
 function initAppNavigation(){
   bindAppNavigation();
+  if(!initialAuthCallback)initialAuthCallback=captureInitialAuthCallback();
   var seen=false;
   try{seen=localStorage.getItem(LANDING_KEY)==="1";}catch(e){}
   if(IS_CHILD)return;
   renderLoadRecoveryBanner();
-  if(!seen && !loadRecovery)$("landing").hidden=false;
+  if(!seen && !loadRecovery && !(initialAuthCallback&&initialAuthCallback.hasUrlCallback))$("landing").hidden=false;
   else showAppView("home");
 }
 
