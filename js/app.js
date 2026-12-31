@@ -30,7 +30,7 @@ function defaultState(){
     /* 名前付きで保存したストラクチャー（編集はストラクチャータブのみ）。
        levels はタイマーと同じ [分, SB, BB, Ante, ブレイクなら1] 形式 */
     savedStructures: [presetSavedStructure()],
-    /* 大会のひな形（ストラクチャー・席数・賞金設定のみ。参加者・席・順位は含めない） */
+    /* 大会のテンプレート（ストラクチャー・席数・賞金設定のみ。参加者・席・順位は含めない） */
     savedTemplates: [],
     /* 編集中の下書き。保存するまで保存済み・タイマーには反映されない */
     structureEditor: null,    // 起動時に保存済みから作る
@@ -129,7 +129,7 @@ function newTemplateId(list){
   return id;
 }
 function uniqueTemplateName(list, baseName){
-  var base = String(baseName || "").trim().slice(0, 60) || "ひな形";
+  var base = String(baseName || "").trim().slice(0, 60) || "テンプレート";
   var names = {};
   (list || []).forEach(function(tp){ if(tp && tp.name) names[tp.name] = true; });
   if(!names[base]) return base;
@@ -158,7 +158,7 @@ function salvageTemplateList(rawList, dropped){
       ? tp.id.trim() : newTemplateId(clean);
     usedIds[tid] = true;
     var tname = (typeof tp.name === "string" && tp.name.trim())
-      ? tp.name.trim().slice(0, 60) : uniqueTemplateName(clean, "ひな形");
+      ? tp.name.trim().slice(0, 60) : uniqueTemplateName(clean, "テンプレート");
     var rawSt = tp.structure;
     var rawPo = isPlainObject(tp.payout) ? tp.payout : {};
     var paidPlaces = Math.min(50, Math.max(1, Math.round(Number(rawPo.paidPlaces) || 3)));
@@ -597,7 +597,7 @@ function parseTournamentState(rawInput, options){
       parsed.finishOrder = [];
     }
 
-    /* 大会のひな形 */
+    /* 大会のテンプレート */
     parsed.savedTemplates = salvageTemplateList(src.savedTemplates, dropped);
 
     var dropTotal = totalDroppedCount(dropped);
@@ -1303,7 +1303,7 @@ async function renderTournamentHistory(){
       '<p>'+metaParts.join(" ・ ")+'</p>'+
       '<div class="history-actions">'+
       '<button class="primary" data-load-tournament="'+esc(r.id)+'">読み込む</button>'+
-      '<button class="ghost" data-template-tournament="'+esc(r.id)+'">設定をひな形に保存</button>'+
+      '<button class="ghost" data-template-tournament="'+esc(r.id)+'">設定をテンプレートに保存</button>'+
       '<button class="ghost" data-export-tournament="'+esc(r.id)+'">ファイル書き出し</button>'+
       syncBtn+
       '<button class="ghost" data-delete-tournament="'+esc(r.id)+'">削除</button>'+
@@ -1458,7 +1458,7 @@ function renderTemplateEditorStructureOptions(){
   var keepOpt=document.createElement("option");
   keepOpt.value="__keep__";
   var st=templateDraft.structure;
-  keepOpt.textContent="ひな形内のストラクチャー: "+st.name+"（"+structureSummaryText(st.levels,st.stack)+"）";
+  keepOpt.textContent="テンプレート内のストラクチャー: "+st.name+"（"+structureSummaryText(st.levels,st.stack)+"）";
   sel.appendChild(keepOpt);
   (state.savedStructures||[]).forEach(function(sv){
     var o=document.createElement("option");
@@ -1474,7 +1474,7 @@ function renderTemplatesList(){
   if(!box)return;
   var list=state.savedTemplates||[];
   if(!list.length){
-    box.innerHTML='<div class="empty">保存済みのひな形はありません。下の欄から作成するか、「過去の大会」から設定を取り出せます。</div>';
+    box.innerHTML='<div class="empty">保存済みのテンプレートはありません。下の欄から作成するか、「過去の大会」から設定を取り出せます。</div>';
     return;
   }
   box.innerHTML=list.map(function(tp){
@@ -1485,7 +1485,7 @@ function renderTemplatesList(){
       '<div class="history-card-head"><h2>'+esc(tp.name)+'</h2>'+badge+'</div>'+
       '<p>'+esc(formatTemplateSummary(tp))+'</p>'+
       '<div class="history-actions">'+
-      '<button type="button" class="primary" data-use-template="'+esc(tp.id)+'">このひな形で大会を始める</button>'+
+      '<button type="button" class="primary" data-use-template="'+esc(tp.id)+'">このテンプレートで大会を始める</button>'+
       '<button type="button" class="ghost" data-edit-template="'+esc(tp.id)+'">編集</button>'+
       '<button type="button" class="'+(delConfirm?"danger":"ghost")+'" data-delete-template="'+esc(tp.id)+'">'+(delConfirm?"もう一度押すと削除":"削除")+'</button>'+
       '</div></article>';
@@ -1504,7 +1504,7 @@ function saveTemplateFromEditor(asNew){
   if(!templateDraft)templateDraft=buildTemplateFromTournamentState(state,"");
   var name=String($("tpl-ed-name").value||"").trim().slice(0,60);
   if(!name){
-    toast("ひな形名を入力してください");
+    toast("テンプレート名を入力してください");
     $("tpl-ed-name").focus();
     return false;
   }
@@ -1548,7 +1548,7 @@ function saveTemplateFromEditor(asNew){
   var targetId=(!asNew&&templateDraft.id&&templateById(templateDraft.id))?templateDraft.id:null;
   var dup=(state.savedTemplates||[]).some(function(tp){return tp.name===name&&tp.id!==targetId;});
   if(dup){
-    toast("「"+name+"」というひな形は既にあります。別の名前にしてください");
+    toast("「"+name+"」というテンプレートは既にあります。別の名前にしてください");
     $("tpl-ed-name").focus();
     return false;
   }
@@ -1573,10 +1573,10 @@ function saveTemplateFromEditor(asNew){
     state.savedTemplates.push(record);
   }
   templateDraft=JSON.parse(JSON.stringify(record));
-  /* 進行中の大会（state.timer / state.seatsPerTable / state.payout / state.players）には触れずにひな形だけ保存する */
+  /* 進行中の大会（state.timer / state.seatsPerTable / state.payout / state.players）には触れずにテンプレートだけ保存する */
   save();
   renderTemplatesPage(true);
-  toast("ひな形「"+name+"」を保存しました");
+  toast("テンプレート「"+name+"」を保存しました");
   return true;
 }
 function extractTemplateFromHistoryRecord(record){
@@ -1586,14 +1586,14 @@ function extractTemplateFromHistoryRecord(record){
     return false;
   }
   if(!Array.isArray(state.savedTemplates))state.savedTemplates=[];
-  var baseName=(String((record&&(record.name||record.tournament_name))||"").trim()||"過去の大会")+" のひな形";
+  var baseName=(String((record&&(record.name||record.tournament_name))||"").trim()||"過去の大会")+" のテンプレート";
   var tpl=buildTemplateFromTournamentState(checked.state,uniqueTemplateName(state.savedTemplates,baseName));
   tpl.id=newTemplateId(state.savedTemplates);
   state.savedTemplates.push(tpl);
   templateDraft=JSON.parse(JSON.stringify(tpl));
   save();
   showAppView("templates");
-  toast("「"+tpl.name+"」として設定だけをひな形に保存しました");
+  toast("「"+tpl.name+"」として設定だけをテンプレートに保存しました");
   return true;
 }
 function renderNewRoomTemplateOptions(selectedId){
@@ -1602,7 +1602,7 @@ function renderNewRoomTemplateOptions(selectedId){
   sel.innerHTML="";
   var noneOpt=document.createElement("option");
   noneOpt.value="";
-  noneOpt.textContent="ひな形を使わない（今のストラクチャーと席数・標準賞金設定）";
+  noneOpt.textContent="テンプレートを使わない（今のストラクチャーと席数・標準賞金設定）";
   sel.appendChild(noneOpt);
   (state.savedTemplates||[]).forEach(function(tp){
     var o=document.createElement("option");
@@ -1620,7 +1620,7 @@ function updateNewRoomTemplateHint(){
   if(!sel||!hint)return;
   var tp=sel.value?templateById(sel.value):null;
   if(!tp){
-    hint.textContent="ひな形を選ぶと、ストラクチャー・1テーブルの席数・賞金配分をまとめて適用して新しい大会を始められます。";
+    hint.textContent="テンプレートを選ぶと、ストラクチャー・1テーブルの席数・賞金配分をまとめて適用して新しい大会を始められます。";
   }else{
     hint.textContent="適用内容: "+formatTemplateSummary(tp)+"（参加者・席・順位は空で始まります）";
   }
@@ -2323,7 +2323,7 @@ async function startNewRoomFlow(saveFirst){
   showAppView("home");
   var usedTpl=tplId?templateById(tplId):null;
   var msg=usedTpl
-    ? ("ひな形「"+usedTpl.name+"」で新しい大会を始めました")
+    ? ("テンプレート「"+usedTpl.name+"」で新しい大会を始めました")
     : (saveFirst?"大会を保存し、新しい大会を始めました":"新しい大会を始めました");
   toast(msg);
 }
@@ -2912,7 +2912,7 @@ function bindAppNavigation(){
       levels:cloneLevels(sv.levels)
     };
     renderTemplateEditorStructureOptions();
-    toast("ストラクチャー「"+sv.name+"」をひな形にコピーしました");
+    toast("ストラクチャー「"+sv.name+"」をテンプレートにコピーしました");
   });
   $("tpl-ed-percents-mode").addEventListener("change",syncTemplateEditorPercentsVisibility);
   $("tpl-save-btn").addEventListener("click",function(){saveTemplateFromEditor(false);});
@@ -2931,7 +2931,7 @@ function bindAppNavigation(){
       templateDraft=JSON.parse(JSON.stringify(tpEd));
       renderTemplatesPage(true);
       $("tpl-ed-name").focus();
-      toast("ひな形「"+tpEd.name+"」を編集中です");
+      toast("テンプレート「"+tpEd.name+"」を編集中です");
     }else if(delBtn){
       var tpDel=templateById(delBtn.getAttribute("data-delete-template"));
       if(!tpDel)return;
@@ -2951,7 +2951,7 @@ function bindAppNavigation(){
       if(templateDraft&&templateDraft.id===tpDel.id)templateDraft.id=null;
       save();
       renderTemplatesPage(true);
-      toast("ひな形「"+tpDel.name+"」を削除しました");
+      toast("テンプレート「"+tpDel.name+"」を削除しました");
     }
   });
   $("new-room-template").addEventListener("change",updateNewRoomTemplateHint);
