@@ -4,9 +4,9 @@
 <meta charset="utf-8" />
 <script src="js/https-redirect.js?v=2"></script>
 <!-- 読み込み・通信できる先を限定する。Supabaseのプロジェクトを変えたら connect-src も
-     supabase-config.js と同じURLに合わせること。インラインのscriptがあるため 'unsafe-inline' は残す
-     （JavaScriptを別ファイルに分けたら外す: #27）。frame-ancestors はmetaでは効かないためCloudflareのヘッダで付ける。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://ekdqggmmiyvzsraseyuw.supabase.co wss://ekdqggmmiyvzsraseyuw.supabase.co; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests" />
+     supabase-config.js と同じURLに合わせること。script-src に 'unsafe-inline' が無いため、
+     HTMLに直接書いたscriptは動かない（js/ に置く）。frame-ancestors はmetaでは効かないためCloudflareのヘッダで付ける。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://ekdqggmmiyvzsraseyuw.supabase.co wss://ekdqggmmiyvzsraseyuw.supabase.co; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <meta name="referrer" content="strict-origin" />
