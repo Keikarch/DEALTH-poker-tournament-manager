@@ -493,6 +493,7 @@
     <button id="menu-history">過去の大会</button>
     <button id="menu-save">この大会を過去の大会に保存</button>
     <button id="menu-new-room">新しい大会を始める</button>
+    <button id="menu-templates">大会のひな形</button>
     <a href="privacy.html">プライバシーポリシー</a>
     <a href="terms.html">利用規約</a>
   </nav>
@@ -637,8 +638,8 @@
         <strong>消去・変更される内容</strong>
         <ul class="impact-list">
           <li>参加者一覧、席決め、エントリー締切（NO MORE ENTRY）、順位記録がすべて消えます</li>
-          <li>ADD-ON回数、賞金総額、手動変更した配分・入賞人数が初期状態に戻ります</li>
-          <li>タイマーは停止し、レベル1の開始前に戻ります（保存済みストラクチャーと1テーブルの席数は残ります）</li>
+          <li>ADD-ON回数、賞金総額、手動変更した配分・入賞人数が初期状態に戻ります（ひな形を選んだ場合はその設定を適用します）</li>
+          <li>タイマーは停止し、レベル1の開始前に戻ります（保存済みストラクチャーとひな形は残ります）</li>
           <li><strong>子タイマーの部屋と共有URL（QRコード）が新しくなり、参加者に配ったこれまでのURLは使えなくなります</strong></li>
         </ul>
       </div>
@@ -649,6 +650,11 @@
       <div class="mt">
         <label for="new-room-tournament-name">新しい大会の大会名（任意・後から共有欄でも変更できます）</label>
         <input id="new-room-tournament-name" type="text" maxlength="80" autocomplete="off" />
+      </div>
+      <div class="mt">
+        <label for="new-room-template">使うひな形（任意）</label>
+        <select id="new-room-template"></select>
+        <p class="hint" id="new-room-template-hint" style="margin:6px 0 0"></p>
       </div>
       <div class="notice-box warn-box" id="new-room-cloud-note" hidden>
         <div id="new-room-cloud-note-text"></div>
@@ -697,6 +703,76 @@
   <section class="app-page" id="page-history">
     <div class="app-page-header"><h1>過去の大会</h1><button id="history-back">閉じる</button></div>
     <div class="history-list" id="history-list"></div>
+  </section>
+  <section class="app-page" id="page-templates">
+    <div class="app-page-header"><h1>大会のひな形</h1><button id="templates-back">閉じる</button></div>
+    <div class="box">
+      <h2>保存済みひな形</h2>
+      <p class="hint" style="margin-top:0">ストラクチャー・1テーブルの席数・賞金配分の設定だけをまとめて保存できます。ひな形を編集しても進行中の大会は変わりません。</p>
+      <div class="history-list" id="templates-list"></div>
+      <div class="row mt">
+        <button type="button" class="primary" id="tpl-from-current">現在の大会設定を読み込む</button>
+        <button type="button" id="tpl-new-btn">新規作成</button>
+      </div>
+    </div>
+    <div class="box" id="tpl-editor-box">
+      <h2>ひな形を作成・編集<span class="num" id="tpl-editor-status"></span></h2>
+      <label for="tpl-ed-name">ひな形名</label>
+      <input id="tpl-ed-name" type="text" maxlength="60" placeholder="例: 金曜ディープ 9人卓" autocomplete="off" />
+      <div class="mt">
+        <label for="tpl-ed-structure-select">ストラクチャー（保存済みからコピー）</label>
+        <select id="tpl-ed-structure-select"></select>
+        <p class="hint" id="tpl-ed-structure-summary" style="margin:6px 0 0"></p>
+      </div>
+      <div class="grid3 mt">
+        <div>
+          <label for="tpl-ed-seats">1テーブルの席数</label>
+          <input id="tpl-ed-seats" type="number" inputmode="numeric" min="2" max="10" step="1" />
+        </div>
+        <div>
+          <label for="tpl-ed-pool">賞金総額の初期値（円）</label>
+          <input id="tpl-ed-pool" type="number" inputmode="numeric" min="0" step="100" />
+        </div>
+        <div>
+          <label for="tpl-ed-round">金額の丸め</label>
+          <select id="tpl-ed-round">
+            <option value="1">1円</option>
+            <option value="10">10円</option>
+            <option value="100">100円</option>
+            <option value="500">500円</option>
+            <option value="1000">1,000円</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid3 mt">
+        <div>
+          <label for="tpl-ed-paid-mode">入賞人数の決め方</label>
+          <select id="tpl-ed-paid-mode">
+            <option value="auto">人数に応じて自動（約15%）</option>
+            <option value="manual">人数を固定する</option>
+          </select>
+        </div>
+        <div>
+          <label for="tpl-ed-paid">入賞人数（固定時・初期値）</label>
+          <input id="tpl-ed-paid" type="number" inputmode="numeric" min="1" max="50" step="1" />
+        </div>
+        <div>
+          <label for="tpl-ed-percents-mode">配分の決め方</label>
+          <select id="tpl-ed-percents-mode">
+            <option value="auto">標準配分</option>
+            <option value="manual">手入力で固定する</option>
+          </select>
+        </div>
+      </div>
+      <div class="mt" id="tpl-ed-percents-wrap">
+        <label for="tpl-ed-percents">配分（%・1位からカンマ区切り、合計100）</label>
+        <input id="tpl-ed-percents" type="text" placeholder="例: 50, 30, 20" autocomplete="off" />
+      </div>
+      <div class="row mt">
+        <button type="button" class="primary" id="tpl-save-btn">ひな形を保存</button>
+        <button type="button" class="ghost" id="tpl-save-new-btn">別名で新規保存</button>
+      </div>
+    </div>
   </section>
   <div id="home-view">
 
@@ -997,6 +1073,7 @@
       <p class="warn" id="payout-warn" hidden></p>
       <div class="row mt">
         <button id="copy-payout">配分表をコピー</button>
+        <button id="po-save-template">この設定でひな形を作る</button>
       </div>
     </div>
   </section>
@@ -1093,6 +1170,7 @@
 var STORAGE_KEY = "poker-tournament-v1";
 var BROKEN_KEY_PREFIX = "poker-tournament-v1-broken-";
 var SYNC_KEY = "poker-tournament-sync-v1";
+var TEMPLATES_KEY = "dealth-tournament-templates-v1";
 var loadRecovery = null;
 var storageWriteBlocked = false;
 
@@ -1114,6 +1192,8 @@ function defaultState(){
     /* 名前付きで保存したストラクチャー（編集はストラクチャータブのみ）。
        levels はタイマーと同じ [分, SB, BB, Ante, ブレイクなら1] 形式 */
     savedStructures: [presetSavedStructure()],
+    /* 大会のひな形（ストラクチャー・席数・賞金設定のみ。参加者・席・順位は含めない） */
+    savedTemplates: [],
     /* 編集中の下書き。保存するまで保存済み・タイマーには反映されない */
     structureEditor: null,    // 起動時に保存済みから作る
     noMoreEntry: null,        // 締切時の残り {aliveIds, preBustedIds, entries}
@@ -1126,6 +1206,7 @@ function freshDefaultState(){
   fresh.structureEditor = editorFromSaved(fresh.savedStructures[0], 0, false);
   fresh.timer.appliedStructureId = fresh.savedStructures[0].id;
   fresh.timer.appliedStructureName = fresh.savedStructures[0].name;
+  fresh.savedTemplates = readStoredTemplates();
   return fresh;
 }
 function isPlainObject(v){
@@ -1199,6 +1280,110 @@ function normalizeGenObject(rawGen){
     breakMin: rawGen.breakMin != null && Number.isFinite(Number(rawGen.breakMin)) && Number(rawGen.breakMin) >= 0
       ? Number(rawGen.breakMin) : base.breakMin
   };
+}
+function newTemplateId(list){
+  var used = {};
+  (list || []).forEach(function(tp){ if(tp && tp.id) used[tp.id] = true; });
+  var id;
+  do{
+    id = "tpl-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+  }while(used[id]);
+  return id;
+}
+function uniqueTemplateName(list, baseName){
+  var base = String(baseName || "").trim().slice(0, 60) || "ひな形";
+  var names = {};
+  (list || []).forEach(function(tp){ if(tp && tp.name) names[tp.name] = true; });
+  if(!names[base]) return base;
+  var n = 2;
+  while(names[(base.slice(0, 54) + " " + n)]) n++;
+  return base.slice(0, 54) + " " + n;
+}
+function salvageTemplateList(rawList, dropped){
+  if(rawList === undefined) return [];
+  if(!Array.isArray(rawList)){
+    if(dropped) dropped.other++;
+    return [];
+  }
+  var clean = [], usedIds = {};
+  rawList.forEach(function(tp){
+    if(!isPlainObject(tp) || !isPlainObject(tp.structure) || !Array.isArray(tp.structure.levels)){
+      if(dropped) dropped.other++;
+      return;
+    }
+    var tpLevels = salvageTimerLevels(tp.structure.levels, false, dropped);
+    if(!tpLevels.length){
+      if(dropped) dropped.other++;
+      return;
+    }
+    var tid = (typeof tp.id === "string" && tp.id.trim() && !usedIds[tp.id.trim()])
+      ? tp.id.trim() : newTemplateId(clean);
+    usedIds[tid] = true;
+    var tname = (typeof tp.name === "string" && tp.name.trim())
+      ? tp.name.trim().slice(0, 60) : uniqueTemplateName(clean, "ひな形");
+    var rawSt = tp.structure;
+    var rawPo = isPlainObject(tp.payout) ? tp.payout : {};
+    var paidPlaces = Math.min(50, Math.max(1, Math.round(Number(rawPo.paidPlaces) || 3)));
+    var paidManual = typeof rawPo.paidManual === "boolean" ? rawPo.paidManual : false;
+    var roundUnit = [1,10,100,500,1000].indexOf(Number(rawPo.roundUnit)) >= 0 ? Number(rawPo.roundUnit) : 100;
+    var percentsManual = typeof rawPo.percentsManual === "boolean" ? rawPo.percentsManual : false;
+    var percents = [];
+    if(Array.isArray(rawPo.percents)){
+      percents = rawPo.percents.map(function(x){
+        var n = Number(x);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      });
+    }
+    clean.push({
+      id: tid,
+      name: tname,
+      seatsPerTable: Math.min(10, Math.max(2, Math.round(Number(tp.seatsPerTable) || 9))),
+      structure: {
+        name: (typeof rawSt.name === "string" && rawSt.name.trim()) ? rawSt.name.trim() : "ストラクチャー",
+        stack: wholeNumber(rawSt.stack, 0, 300),
+        addonChips: wholeNumber(rawSt.addonChips, 0, 0),
+        addonUntil: wholeNumber(rawSt.addonUntil, 0, 0),
+        gen: normalizeGenObject(rawSt.gen),
+        levels: tpLevels
+      },
+      payout: {
+        pool: Number.isFinite(Number(rawPo.pool)) ? Math.max(0, Math.round(Number(rawPo.pool))) : 0,
+        paidPlaces: paidPlaces,
+        paidManual: paidManual,
+        roundUnit: roundUnit,
+        percents: percents,
+        percentsManual: percentsManual
+      }
+    });
+  });
+  return clean;
+}
+function readStoredTemplates(){
+  try{
+    var raw = localStorage.getItem(TEMPLATES_KEY);
+    if(!raw) return [];
+    var parsed = JSON.parse(raw);
+    return salvageTemplateList(parsed, null);
+  }catch(e){ return []; }
+}
+function persistStoredTemplates(list){
+  try{
+    localStorage.setItem(TEMPLATES_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+  }catch(e){}
+}
+function mergeSavedTemplates(primaryList, extraList){
+  var base = salvageTemplateList(Array.isArray(primaryList) ? JSON.parse(JSON.stringify(primaryList)) : [], null);
+  var seenIds = {}, seenNames = {};
+  base.forEach(function(tp){ seenIds[tp.id] = true; seenNames[tp.name] = true; });
+  salvageTemplateList(Array.isArray(extraList) ? JSON.parse(JSON.stringify(extraList)) : [], null).forEach(function(tp){
+    if(seenIds[tp.id]) return;
+    var copy = JSON.parse(JSON.stringify(tp));
+    if(seenNames[copy.name]) copy.name = uniqueTemplateName(base, copy.name);
+    seenIds[copy.id] = true;
+    seenNames[copy.name] = true;
+    base.push(copy);
+  });
+  return base;
 }
 /* 参加者・席・ストラクチャー・レベルを1件ずつ確かめ、壊れた項目だけを除いて復元する */
 function parseTournamentState(rawInput, options){
@@ -1574,6 +1759,9 @@ function parseTournamentState(rawInput, options){
       parsed.finishOrder = [];
     }
 
+    /* 大会のひな形 */
+    parsed.savedTemplates = salvageTemplateList(src.savedTemplates, dropped);
+
     var dropTotal = totalDroppedCount(dropped);
     return {ok:true, state:parsed, partial:dropTotal > 0, dropped:dropped, error:""};
   }catch(e){
@@ -1763,6 +1951,7 @@ function save(){
   if(storageWriteBlocked) return false;
   try{
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    persistStoredTemplates(state.savedTemplates);
     writeLocalUpdatedAt();
   }catch(e){}
   scheduleCloudSave();
@@ -2242,6 +2431,7 @@ async function renderTournamentHistory(){
       '<p>'+metaParts.join(" ・ ")+'</p>'+
       '<div class="history-actions">'+
       '<button class="primary" data-load-tournament="'+esc(r.id)+'">読み込む</button>'+
+      '<button class="ghost" data-template-tournament="'+esc(r.id)+'">設定をひな形に保存</button>'+
       syncBtn+
       '<button class="ghost" data-delete-tournament="'+esc(r.id)+'">削除</button>'+
       '</div></article>';
@@ -2249,6 +2439,11 @@ async function renderTournamentHistory(){
   list.querySelectorAll("[data-load-tournament]").forEach(function(btn){
     btn.addEventListener("click",function(){loadTournamentRecord(records.filter(function(r){
       return r.id===btn.getAttribute("data-load-tournament");
+    })[0]);});
+  });
+  list.querySelectorAll("[data-template-tournament]").forEach(function(btn){
+    btn.addEventListener("click",function(){extractTemplateFromHistoryRecord(records.filter(function(r){
+      return r.id===btn.getAttribute("data-template-tournament");
     })[0]);});
   });
   list.querySelectorAll("[data-sync-tournament]").forEach(function(btn){
@@ -2276,6 +2471,275 @@ async function renderTournamentHistory(){
 var pendingSaveLocalId=null;
 var pendingNewRoomLocalId=null;
 var pendingLoadContext=null;
+var preselectedNewRoomTemplateId="";
+var templateDraft=null;
+var pendingTemplateDeleteId=null;
+var pendingTemplateDeleteTimer=null;
+
+function templateById(id){
+  var found=null;
+  (state.savedTemplates||[]).forEach(function(tp){if(tp&&tp.id===id)found=tp;});
+  return found;
+}
+function extractStructureSnapshotFromState(targetState){
+  var st=targetState||state;
+  var t=(st&&st.timer)||{};
+  var applied=null;
+  if(t.appliedStructureId&&Array.isArray(st&&st.savedStructures)){
+    st.savedStructures.forEach(function(sv){if(sv&&sv.id===t.appliedStructureId)applied=sv;});
+  }
+  var levels=salvageTimerLevels(t.levels,false,null);
+  if(!levels.length&&applied)levels=salvageTimerLevels(applied.levels,false,null);
+  if(!levels.length)levels=timerPresetLevels();
+  return {
+    name:structureNameOfState(st)||"例",
+    stack:wholeNumber(t.stack,0,300),
+    addonChips:wholeNumber(t.addonChips,0,0),
+    addonUntil:wholeNumber(t.addonUntil,0,0),
+    gen:normalizeGenObject(applied&&applied.gen),
+    levels:cloneLevels(levels)
+  };
+}
+function buildTemplateFromTournamentState(targetState,proposedName){
+  var st=targetState||state;
+  var po=(st&&st.payout)||{};
+  var paidPlaces=Math.min(50,Math.max(1,Math.round(Number(po.paidPlaces)||3)));
+  var paidManual=!!po.paidManual;
+  var percentsManual=!!po.percentsManual;
+  var percents=Array.isArray(po.percents)&&po.percents.length
+    ? po.percents.map(function(x){var n=Number(x);return Number.isFinite(n)&&n>=0?n:0;})
+    : standardPercents(paidPlaces);
+  return {
+    id:null,
+    name:String(proposedName||"").trim().slice(0,60),
+    seatsPerTable:Math.min(10,Math.max(2,Math.round(Number(st&&st.seatsPerTable)||9))),
+    structure:extractStructureSnapshotFromState(st),
+    payout:{
+      pool:Number.isFinite(Number(po.pool))?Math.max(0,Math.round(Number(po.pool))):0,
+      paidPlaces:paidPlaces,
+      paidManual:paidManual,
+      roundUnit:[1,10,100,500,1000].indexOf(Number(po.roundUnit))>=0?Number(po.roundUnit):100,
+      percents:percents,
+      percentsManual:percentsManual
+    }
+  };
+}
+function formatTemplateSummary(tp){
+  if(!tp)return "";
+  var stName=(tp.structure&&tp.structure.name)||"ストラクチャー";
+  var stInfo=tp.structure?structureSummaryText(tp.structure.levels,tp.structure.stack):"";
+  var po=tp.payout||{};
+  var paidLabel=po.paidManual?("入賞固定 "+po.paidPlaces+"位"):("入賞自動（初期"+po.paidPlaces+"位）");
+  var pctLabel=po.percentsManual&&Array.isArray(po.percents)&&po.percents.length
+    ? ("配分 "+po.percents.join("/")+"%")
+    : "標準配分";
+  var poolLabel=po.pool>0?("・初期総額 "+yen(po.pool)):"";
+  return "ストラクチャー: "+stName+(stInfo?"（"+stInfo+"）":"")+
+    " ・ "+tp.seatsPerTable+"人卓 ・ "+paidLabel+" ・ "+pctLabel+" ・ 丸め "+po.roundUnit+"円"+poolLabel;
+}
+function syncTemplateEditorPercentsVisibility(){
+  var modeEl=$("tpl-ed-percents-mode");
+  var wrapEl=$("tpl-ed-percents-wrap");
+  if(!modeEl||!wrapEl)return;
+  var isManual=modeEl.value==="manual";
+  wrapEl.hidden=!isManual;
+}
+function populateTemplateEditorInputs(){
+  if(!templateDraft)templateDraft=buildTemplateFromTournamentState(state,"");
+  $("tpl-editor-status").textContent=templateDraft.id
+    ? ("編集中: "+(templateDraft.name||"無題"))
+    : "新規作成";
+  $("tpl-ed-name").value=templateDraft.name||"";
+  $("tpl-ed-seats").value=String(templateDraft.seatsPerTable||9);
+  $("tpl-ed-pool").value=String((templateDraft.payout&&templateDraft.payout.pool)||0);
+  $("tpl-ed-round").value=String((templateDraft.payout&&templateDraft.payout.roundUnit)||100);
+  $("tpl-ed-paid-mode").value=(templateDraft.payout&&templateDraft.payout.paidManual)?"manual":"auto";
+  $("tpl-ed-paid").value=String((templateDraft.payout&&templateDraft.payout.paidPlaces)||3);
+  var pManual=!!(templateDraft.payout&&templateDraft.payout.percentsManual);
+  $("tpl-ed-percents-mode").value=pManual?"manual":"auto";
+  var pctArr=(templateDraft.payout&&Array.isArray(templateDraft.payout.percents)&&templateDraft.payout.percents.length)
+    ? templateDraft.payout.percents
+    : standardPercents((templateDraft.payout&&templateDraft.payout.paidPlaces)||3);
+  $("tpl-ed-percents").value=pctArr.join(", ");
+  syncTemplateEditorPercentsVisibility();
+  renderTemplateEditorStructureOptions();
+}
+function renderTemplateEditorStructureOptions(){
+  if(!templateDraft)return;
+  var sel=$("tpl-ed-structure-select");
+  var sum=$("tpl-ed-structure-summary");
+  if(!sel||!sum)return;
+  sel.innerHTML="";
+  var keepOpt=document.createElement("option");
+  keepOpt.value="__keep__";
+  var st=templateDraft.structure;
+  keepOpt.textContent="ひな形内のストラクチャー: "+st.name+"（"+structureSummaryText(st.levels,st.stack)+"）";
+  sel.appendChild(keepOpt);
+  (state.savedStructures||[]).forEach(function(sv){
+    var o=document.createElement("option");
+    o.value=sv.id;
+    o.textContent="保存済みからコピー: "+sv.name+"（"+structureSummaryText(sv.levels,sv.stack)+"）";
+    sel.appendChild(o);
+  });
+  sel.value="__keep__";
+  sum.textContent="適用されるストラクチャー: "+st.name+"（"+structureSummaryText(st.levels,st.stack)+"）";
+}
+function renderTemplatesList(){
+  var box=$("templates-list");
+  if(!box)return;
+  var list=state.savedTemplates||[];
+  if(!list.length){
+    box.innerHTML='<div class="empty">保存済みのひな形はありません。下の欄から作成するか、「過去の大会」から設定を取り出せます。</div>';
+    return;
+  }
+  box.innerHTML=list.map(function(tp){
+    var isEditing=templateDraft&&templateDraft.id===tp.id;
+    var delConfirm=pendingTemplateDeleteId===tp.id;
+    var badge=isEditing?'<span class="history-badge">編集中</span>':'';
+    return '<article class="history-card">'+
+      '<div class="history-card-head"><h2>'+esc(tp.name)+'</h2>'+badge+'</div>'+
+      '<p>'+esc(formatTemplateSummary(tp))+'</p>'+
+      '<div class="history-actions">'+
+      '<button type="button" class="primary" data-use-template="'+esc(tp.id)+'">このひな形で大会を始める</button>'+
+      '<button type="button" class="ghost" data-edit-template="'+esc(tp.id)+'">編集</button>'+
+      '<button type="button" class="'+(delConfirm?"danger":"ghost")+'" data-delete-template="'+esc(tp.id)+'">'+(delConfirm?"もう一度押すと削除":"削除")+'</button>'+
+      '</div></article>';
+  }).join("");
+}
+function renderTemplatesPage(forcePopulate){
+  if(!templateDraft){
+    templateDraft=buildTemplateFromTournamentState(state,"");
+    forcePopulate=true;
+  }
+  renderTemplatesList();
+  if(forcePopulate)populateTemplateEditorInputs();
+  else renderTemplateEditorStructureOptions();
+}
+function saveTemplateFromEditor(asNew){
+  if(!templateDraft)templateDraft=buildTemplateFromTournamentState(state,"");
+  var name=String($("tpl-ed-name").value||"").trim().slice(0,60);
+  if(!name){
+    toast("ひな形名を入力してください");
+    $("tpl-ed-name").focus();
+    return false;
+  }
+  var seats=Math.min(10,Math.max(2,Math.round(Number($("tpl-ed-seats").value)||9)));
+  var poolRaw=Number($("tpl-ed-pool").value);
+  var pool=(Number.isFinite(poolRaw)&&poolRaw>=0)?Math.round(poolRaw):0;
+  var roundUnit=[1,10,100,500,1000].indexOf(Number($("tpl-ed-round").value))>=0?Number($("tpl-ed-round").value):100;
+  var paidManual=$("tpl-ed-paid-mode").value==="manual";
+  var paidPlaces=Math.min(50,Math.max(1,Math.round(Number($("tpl-ed-paid").value)||3)));
+  var percentsManual=$("tpl-ed-percents-mode").value==="manual";
+  var percents=[];
+  if(percentsManual){
+    var tokens=String($("tpl-ed-percents").value||"").split(/[,、\s/]+/).filter(Boolean);
+    if(!tokens.length){
+      toast("配分（%）をカンマ区切りで入力してください");
+      $("tpl-ed-percents").focus();
+      return false;
+    }
+    var invalidPct=false;
+    percents=tokens.map(function(tok){
+      var n=Number(tok.replace(/%$/,""));
+      if(!Number.isFinite(n)||n<0)invalidPct=true;
+      return n;
+    });
+    if(invalidPct){
+      toast("配分には0以上の数値を入力してください");
+      $("tpl-ed-percents").focus();
+      return false;
+    }
+    var pctSum=percents.reduce(function(a,b){return a+b;},0);
+    if(Math.abs(pctSum-100)>=0.05){
+      toast("配分の合計が100%になるようにしてください（現在 "+(Math.round(pctSum*10)/10)+"%）");
+      $("tpl-ed-percents").focus();
+      return false;
+    }
+    paidPlaces=percents.length;
+    paidManual=true;
+  }else{
+    percents=standardPercents(paidPlaces);
+  }
+  var targetId=(!asNew&&templateDraft.id&&templateById(templateDraft.id))?templateDraft.id:null;
+  var dup=(state.savedTemplates||[]).some(function(tp){return tp.name===name&&tp.id!==targetId;});
+  if(dup){
+    toast("「"+name+"」というひな形は既にあります。別の名前にしてください");
+    $("tpl-ed-name").focus();
+    return false;
+  }
+  var record={
+    id:targetId||newTemplateId(state.savedTemplates),
+    name:name,
+    seatsPerTable:seats,
+    structure:JSON.parse(JSON.stringify(templateDraft.structure)),
+    payout:{
+      pool:pool,
+      paidPlaces:paidPlaces,
+      paidManual:paidManual,
+      roundUnit:roundUnit,
+      percents:percents,
+      percentsManual:percentsManual
+    }
+  };
+  if(!Array.isArray(state.savedTemplates))state.savedTemplates=[];
+  if(targetId){
+    state.savedTemplates=state.savedTemplates.map(function(tp){return tp.id===targetId?record:tp;});
+  }else{
+    state.savedTemplates.push(record);
+  }
+  templateDraft=JSON.parse(JSON.stringify(record));
+  /* 進行中の大会（state.timer / state.seatsPerTable / state.payout / state.players）には触れずにひな形だけ保存する */
+  save();
+  renderTemplatesPage(true);
+  toast("ひな形「"+name+"」を保存しました");
+  return true;
+}
+function extractTemplateFromHistoryRecord(record){
+  var checked=validateExternalTournamentState(record&&record.state);
+  if(!checked.ok){
+    toast("選択した大会データが壊れているため設定を取り出せませんでした");
+    return false;
+  }
+  if(!Array.isArray(state.savedTemplates))state.savedTemplates=[];
+  var baseName=(String((record&&(record.name||record.tournament_name))||"").trim()||"過去の大会")+" のひな形";
+  var tpl=buildTemplateFromTournamentState(checked.state,uniqueTemplateName(state.savedTemplates,baseName));
+  tpl.id=newTemplateId(state.savedTemplates);
+  state.savedTemplates.push(tpl);
+  templateDraft=JSON.parse(JSON.stringify(tpl));
+  save();
+  showAppView("templates");
+  toast("「"+tpl.name+"」として設定だけをひな形に保存しました");
+  return true;
+}
+function renderNewRoomTemplateOptions(selectedId){
+  var sel=$("new-room-template");
+  if(!sel)return;
+  sel.innerHTML="";
+  var noneOpt=document.createElement("option");
+  noneOpt.value="";
+  noneOpt.textContent="ひな形を使わない（今のストラクチャーと席数・標準賞金設定）";
+  sel.appendChild(noneOpt);
+  (state.savedTemplates||[]).forEach(function(tp){
+    var o=document.createElement("option");
+    o.value=tp.id;
+    o.textContent=tp.name+"（"+tp.structure.name+" / "+tp.seatsPerTable+"人卓）";
+    sel.appendChild(o);
+  });
+  if(selectedId&&templateById(selectedId))sel.value=selectedId;
+  else sel.value="";
+  updateNewRoomTemplateHint();
+}
+function updateNewRoomTemplateHint(){
+  var sel=$("new-room-template");
+  var hint=$("new-room-template-hint");
+  if(!sel||!hint)return;
+  var tp=sel.value?templateById(sel.value):null;
+  if(!tp){
+    hint.textContent="ひな形を選ぶと、ストラクチャー・1テーブルの席数・賞金配分をまとめて適用して新しい大会を始められます。";
+  }else{
+    hint.textContent="適用内容: "+formatTemplateSummary(tp)+"（参加者・席・順位は空で始まります）";
+  }
+}
 
 function rotateChildRoomAndPublish(needsReshare){
   childSync=createSecureSyncConfig(!!needsReshare,activeTournamentName());
@@ -2291,6 +2755,7 @@ function rotateChildRoomAndPublish(needsReshare){
 }
 function applyLoadedTournamentState(checkedState){
   clearLoadRecoveryLock();
+  checkedState.savedTemplates=mergeSavedTemplates(state.savedTemplates,checkedState.savedTemplates);
   state=checkedState;
   nextId=1;
   state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
@@ -2366,7 +2831,7 @@ async function deleteTournamentRecord(record){
 }
 
 var previousAppView="home";
-var ALL_APP_PAGES=["page-conflict","page-auth","page-recovery","page-save","page-new-room","page-load-confirm","page-history"];
+var ALL_APP_PAGES=["page-conflict","page-auth","page-recovery","page-save","page-new-room","page-load-confirm","page-history","page-templates"];
 function closeDrawer(){
   $("drawer").classList.remove("open");
   $("drawer-backdrop").classList.remove("open");
@@ -2599,10 +3064,12 @@ function showAppView(view,remember){
   $("page-new-room").classList.toggle("on",view==="new-room");
   $("page-load-confirm").classList.toggle("on",view==="load-confirm");
   $("page-history").classList.toggle("on",view==="history");
+  $("page-templates").classList.toggle("on",view==="templates");
   $("home-view").style.display=view==="home"?"block":"none";
   closeDrawer();
   if(view==="conflict")renderConflictComparison();
   if(view==="history")renderTournamentHistory();
+  if(view==="templates")renderTemplatesPage(true);
   if(view==="save"){
     pendingSaveLocalId=null;
     $("save-cloud-note").hidden=true;
@@ -2614,6 +3081,8 @@ function showAppView(view,remember){
     $("new-room-save-name").value=savedTournamentName();
     $("new-room-tournament-name").value="";
     $("new-room-tournament-name").placeholder="未入力時: "+(structureNameOfState(state)||"ポーカートーナメント");
+    renderNewRoomTemplateOptions(preselectedNewRoomTemplateId);
+    preselectedNewRoomTemplateId="";
   }
   if(view==="load-confirm"&&pendingLoadContext){
     var rec=pendingLoadContext.record;
@@ -2640,11 +3109,12 @@ function openSaveCurrentPage(){
   }
   showAppView("save");
 }
-function openNewRoomPage(){
+function openNewRoomPage(templateId){
+  preselectedNewRoomTemplateId=(typeof templateId==="string")?templateId:"";
   showAppView("new-room");
 }
 function openSaveForNewRoom(){
-  openNewRoomPage();
+  openNewRoomPage("");
 }
 async function saveCurrentWithoutReset(){
   var name=$("save-name").value.trim();
@@ -2673,6 +3143,7 @@ async function saveCurrentWithoutReset(){
 }
 async function startNewRoomFlow(saveFirst){
   var nextName=$("new-room-tournament-name")?$("new-room-tournament-name").value:"";
+  var tplId=$("new-room-template")?$("new-room-template").value:"";
   if(saveFirst&&!(loadRecovery&&loadRecovery.fatal)){
     var name=$("new-room-save-name").value.trim();
     if(!name){toast("保存名を入力してください");$("new-room-save-name").focus();return;}
@@ -2698,14 +3169,19 @@ async function startNewRoomFlow(saveFirst){
     }
   }
   pendingNewRoomLocalId=null;
-  resetTournamentForNewRoom(nextName);
+  resetTournamentForNewRoom(nextName,tplId);
   showAppView("home");
-  toast(saveFirst?"大会を保存し、新しい大会を始めました":"新しい大会を始めました");
+  var usedTpl=tplId?templateById(tplId):null;
+  var msg=usedTpl
+    ? ("ひな形「"+usedTpl.name+"」で新しい大会を始めました")
+    : (saveFirst?"大会を保存し、新しい大会を始めました":"新しい大会を始めました");
+  toast(msg);
 }
 
-function resetTournamentForNewRoom(nextTournamentName){
+function resetTournamentForNewRoom(nextTournamentName,templateId){
   clearLoadRecoveryLock();
   var nextClean=String(nextTournamentName||"").trim();
+  var tpl=templateId?templateById(templateId):null;
   state.tournamentName=nextClean;
   state.tournamentNameManual=!!nextClean;
   state.players=[];
@@ -2718,9 +3194,52 @@ function resetTournamentForNewRoom(nextTournamentName){
   state.timer.running=false;
   state.timer.endsAt=null;
   state.timer.remainMs=null;
-  state.payout.pool=0;
-  state.payout.paidManual=false;
-  state.payout.percentsManual=false;
+  if(tpl){
+    state.seatsPerTable=Math.min(10,Math.max(2,Math.round(Number(tpl.seatsPerTable)||9)));
+    var tplSt=tpl.structure;
+    var tplLevels=normalizeLevels(tplSt.levels);
+    var match=null;
+    (state.savedStructures||[]).forEach(function(sv){
+      if(!match&&sv.name===tplSt.name&&
+         sv.stack===tplSt.stack&&sv.addonChips===tplSt.addonChips&&sv.addonUntil===tplSt.addonUntil&&
+         JSON.stringify(normalizeLevels(sv.levels))===JSON.stringify(tplLevels)){
+        match=sv;
+      }
+    });
+    if(!match){
+      match={
+        id:newStructureId(state.savedStructures),
+        name:uniqueStructureName(state.savedStructures,tplSt.name),
+        stack:tplSt.stack,
+        addonChips:tplSt.addonChips,
+        addonUntil:tplSt.addonUntil,
+        gen:normalizeGenObject(tplSt.gen),
+        levels:cloneLevels(tplLevels)
+      };
+      state.savedStructures.push(match);
+    }
+    state.timer.levels=cloneLevels(tplLevels);
+    state.timer.stack=tplSt.stack;
+    state.timer.addonChips=tplSt.addonChips;
+    state.timer.addonUntil=tplSt.addonUntil;
+    state.timer.name=match.name;
+    state.timer.appliedStructureId=match.id;
+    state.timer.appliedStructureName=match.name;
+    timerLastIdx=-1;
+    var po=tpl.payout||{};
+    state.payout={
+      pool:Math.max(0,Math.round(Number(po.pool)||0)),
+      paidPlaces:Math.min(50,Math.max(1,Math.round(Number(po.paidPlaces)||3))),
+      paidManual:!!po.paidManual,
+      roundUnit:[1,10,100,500,1000].indexOf(Number(po.roundUnit))>=0?Number(po.roundUnit):100,
+      percents:Array.isArray(po.percents)?po.percents.slice():[],
+      percentsManual:!!po.percentsManual
+    };
+  }else{
+    state.payout.pool=0;
+    state.payout.paidManual=false;
+    state.payout.percentsManual=false;
+  }
   editingId=null;
   closeNewTablePanel();
   syncAutoCounts();
@@ -3158,7 +3677,99 @@ function bindAppNavigation(){
   $("drawer-login").addEventListener("click",function(){showAppView("auth");});
   $("menu-history").addEventListener("click",function(){showAppView("history");});
   $("menu-save").addEventListener("click",openSaveCurrentPage);
-  $("menu-new-room").addEventListener("click",openNewRoomPage);
+  $("menu-new-room").addEventListener("click",function(){openNewRoomPage("");});
+  $("menu-templates").addEventListener("click",function(){
+    if(!templateDraft)templateDraft=buildTemplateFromTournamentState(state,"");
+    showAppView("templates");
+  });
+  if($("po-save-template"))$("po-save-template").addEventListener("click",function(){
+    templateDraft=buildTemplateFromTournamentState(state,"");
+    showAppView("templates");
+    $("tpl-ed-name").focus();
+    toast("現在の大会設定を読み込みました。名前を付けて保存してください");
+  });
+  $("templates-back").addEventListener("click",function(){showAppView("home");});
+  $("tpl-from-current").addEventListener("click",function(){
+    templateDraft=buildTemplateFromTournamentState(state,"");
+    renderTemplatesPage(true);
+    $("tpl-ed-name").focus();
+    toast("現在の大会設定を読み込みました");
+  });
+  $("tpl-new-btn").addEventListener("click",function(){
+    var baseSt=(state.savedStructures&&state.savedStructures[0])||presetSavedStructure();
+    templateDraft={
+      id:null,
+      name:"",
+      seatsPerTable:9,
+      structure:{
+        name:baseSt.name||"例",
+        stack:wholeNumber(baseSt.stack,0,300),
+        addonChips:wholeNumber(baseSt.addonChips,0,0),
+        addonUntil:wholeNumber(baseSt.addonUntil,0,0),
+        gen:normalizeGenObject(baseSt.gen),
+        levels:cloneLevels(baseSt.levels)
+      },
+      payout:{pool:0,paidPlaces:3,paidManual:false,roundUnit:100,percents:standardPercents(3),percentsManual:false}
+    };
+    renderTemplatesPage(true);
+    $("tpl-ed-name").focus();
+  });
+  $("tpl-ed-structure-select").addEventListener("change",function(){
+    if(this.value==="__keep__")return;
+    var sv=savedById(this.value);
+    if(!sv||!templateDraft)return;
+    templateDraft.structure={
+      name:sv.name,
+      stack:wholeNumber(sv.stack,0,300),
+      addonChips:wholeNumber(sv.addonChips,0,0),
+      addonUntil:wholeNumber(sv.addonUntil,0,0),
+      gen:normalizeGenObject(sv.gen),
+      levels:cloneLevels(sv.levels)
+    };
+    renderTemplateEditorStructureOptions();
+    toast("ストラクチャー「"+sv.name+"」をひな形にコピーしました");
+  });
+  $("tpl-ed-percents-mode").addEventListener("change",syncTemplateEditorPercentsVisibility);
+  $("tpl-save-btn").addEventListener("click",function(){saveTemplateFromEditor(false);});
+  $("tpl-save-new-btn").addEventListener("click",function(){saveTemplateFromEditor(true);});
+  $("templates-list").addEventListener("click",function(e){
+    var useBtn=e.target.closest("[data-use-template]");
+    var editBtn=e.target.closest("[data-edit-template]");
+    var delBtn=e.target.closest("[data-delete-template]");
+    if(useBtn){
+      var tpUse=templateById(useBtn.getAttribute("data-use-template"));
+      if(!tpUse)return;
+      openNewRoomPage(tpUse.id);
+    }else if(editBtn){
+      var tpEd=templateById(editBtn.getAttribute("data-edit-template"));
+      if(!tpEd)return;
+      templateDraft=JSON.parse(JSON.stringify(tpEd));
+      renderTemplatesPage(true);
+      $("tpl-ed-name").focus();
+      toast("ひな形「"+tpEd.name+"」を編集中です");
+    }else if(delBtn){
+      var tpDel=templateById(delBtn.getAttribute("data-delete-template"));
+      if(!tpDel)return;
+      if(pendingTemplateDeleteId!==tpDel.id){
+        pendingTemplateDeleteId=tpDel.id;
+        clearTimeout(pendingTemplateDeleteTimer);
+        pendingTemplateDeleteTimer=setTimeout(function(){
+          pendingTemplateDeleteId=null;
+          renderTemplatesList();
+        },4000);
+        renderTemplatesList();
+        return;
+      }
+      clearTimeout(pendingTemplateDeleteTimer);
+      pendingTemplateDeleteId=null;
+      state.savedTemplates=(state.savedTemplates||[]).filter(function(x){return x.id!==tpDel.id;});
+      if(templateDraft&&templateDraft.id===tpDel.id)templateDraft.id=null;
+      save();
+      renderTemplatesPage(true);
+      toast("ひな形「"+tpDel.name+"」を削除しました");
+    }
+  });
+  $("new-room-template").addEventListener("change",updateNewRoomTemplateHint);
   $("landing-login").addEventListener("click",function(){markLandingSeen();showAppView("auth");});
   $("landing-guest").addEventListener("click",function(){markLandingSeen();showAppView("home");});
   $("auth-back").addEventListener("click",function(){showAppView("home");});
@@ -3197,9 +3808,10 @@ function bindAppNavigation(){
   $("new-room-discard-start").addEventListener("click",function(){startNewRoomFlow(false);});
   $("new-room-proceed-local").addEventListener("click",function(){
     var nextName=$("new-room-tournament-name")?$("new-room-tournament-name").value:"";
+    var tplId=$("new-room-template")?$("new-room-template").value:"";
     pendingNewRoomLocalId=null;
     $("new-room-cloud-note").hidden=true;
-    resetTournamentForNewRoom(nextName);
+    resetTournamentForNewRoom(nextName,tplId);
     showAppView("home");
     toast("端末に大会を保存し、新しい大会を始めました");
   });
