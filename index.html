@@ -494,6 +494,7 @@
     <button id="menu-save">この大会を過去の大会に保存</button>
     <button id="menu-new-room">新しい大会を始める</button>
     <button id="menu-templates">大会のひな形</button>
+    <button id="menu-files">ファイル書き出し・読み込み</button>
     <a href="privacy.html">プライバシーポリシー</a>
     <a href="terms.html">利用規約</a>
   </nav>
@@ -670,7 +671,7 @@
     </div>
   </section>
   <section class="app-page" id="page-load-confirm">
-    <div class="app-page-header"><h1>過去の大会を読み込む</h1><button id="load-confirm-back">キャンセル</button></div>
+    <div class="app-page-header"><h1 id="load-confirm-heading">過去の大会を読み込む</h1><button id="load-confirm-back">キャンセル</button></div>
     <div class="box">
       <div class="notice-box">
         <strong id="load-target-title">—</strong>
@@ -774,6 +775,31 @@
       </div>
     </div>
   </section>
+  <section class="app-page" id="page-files">
+    <div class="app-page-header"><h1>ファイル書き出し・読み込み</h1><button id="files-back">閉じる</button></div>
+    <div class="box">
+      <h2>大会データを1つのファイルに書き出す（控え・別端末への引き継ぎ）</h2>
+      <p class="hint" style="margin-top:0">進行中の大会全体をJSONファイルとして保存します。別の端末で読み込めばそのまま続きから運営できます。子タイマーの署名鍵・同期鍵はファイルに含まれません。</p>
+      <div class="row mt">
+        <button type="button" class="primary" id="btn-export-json">大会データを書き出す（JSON）</button>
+      </div>
+      <h2 class="mt" style="margin-top:20px">表計算用（CSV）で書き出す</h2>
+      <p class="hint" style="margin-top:0">Excel等で日本語が文字化けしないUTF-8（BOM付き）形式で書き出します。<code>=</code> などで始まる名前も表計算ソフトで数式として動かないよう保護されます。</p>
+      <div class="row mt">
+        <button type="button" id="btn-export-players-csv">参加者一覧CSVを書き出す</button>
+        <button type="button" id="btn-export-results-csv">結果・賞金CSVを書き出す</button>
+      </div>
+    </div>
+    <div class="box">
+      <h2>ファイルから大会データを読み込む</h2>
+      <p class="hint" style="margin-top:0">書き出したJSONファイルを選ぶと、適用する前に大会名・参加者数・日時を確認できます。壊れたファイルを選んでも、進行中の大会は変わりません。</p>
+      <input id="import-tournament-file" type="file" accept=".json,application/json" hidden />
+      <div class="notice-box warn-box" id="import-file-error" role="alert" hidden></div>
+      <div class="row mt">
+        <button type="button" class="primary" id="btn-import-json">JSONファイルを選んで読み込む</button>
+      </div>
+    </div>
+  </section>
   <div id="home-view">
 
   <!-- 状況が一目で分かるステータス帯 -->
@@ -825,6 +851,7 @@
       <h2>参加者<span class="num" id="players-count"></span></h2>
       <div id="players-list"></div>
       <div class="row mt">
+        <button id="export-players-csv">参加者CSVを書き出す</button>
         <button class="ghost" id="clear-players">全員削除</button>
       </div>
     </div>
@@ -1089,6 +1116,7 @@
       <div id="results-list"></div>
       <div class="row mt">
         <button id="copy-results">結果をコピー</button>
+        <button id="export-results-csv">結果CSVを書き出す</button>
         <button class="ghost" id="undo-result">1つ戻す</button>
         <button class="ghost" id="clear-results">全て消す</button>
       </div>
@@ -2432,6 +2460,7 @@ async function renderTournamentHistory(){
       '<div class="history-actions">'+
       '<button class="primary" data-load-tournament="'+esc(r.id)+'">読み込む</button>'+
       '<button class="ghost" data-template-tournament="'+esc(r.id)+'">設定をひな形に保存</button>'+
+      '<button class="ghost" data-export-tournament="'+esc(r.id)+'">ファイル書き出し</button>'+
       syncBtn+
       '<button class="ghost" data-delete-tournament="'+esc(r.id)+'">削除</button>'+
       '</div></article>';
@@ -2445,6 +2474,18 @@ async function renderTournamentHistory(){
     btn.addEventListener("click",function(){extractTemplateFromHistoryRecord(records.filter(function(r){
       return r.id===btn.getAttribute("data-template-tournament");
     })[0]);});
+  });
+  list.querySelectorAll("[data-export-tournament]").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      var target=records.filter(function(r){return r.id===btn.getAttribute("data-export-tournament");})[0];
+      if(!target)return;
+      var checked=validateExternalTournamentState(target.state);
+      if(!checked.ok){
+        toast("選択した大会データが壊れているため書き出せませんでした");
+        return;
+      }
+      exportTournamentJsonFile(checked.state,target.saved_at,target.name);
+    });
   });
   list.querySelectorAll("[data-sync-tournament]").forEach(function(btn){
     btn.addEventListener("click",async function(){
@@ -2830,8 +2871,265 @@ async function deleteTournamentRecord(record){
   toast("大会履歴を削除しました");
 }
 
+function sanitizeFilenamePart(raw){
+  var s=String(raw||"").trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g,"_").replace(/\s+/g,"_");
+  return s.slice(0,40)||"tournament";
+}
+function downloadBlobFile(blob,filename){
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement("a");
+  a.href=url;
+  a.download=filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function(){URL.revokeObjectURL(url);},1000);
+}
+/* 子タイマーの署名鍵・同期設定（SYNC_KEY / childSync / privateJwk / encryptionKey）は一切含めず、
+   検証済みの大会データだけを書き出し用オブジェクトにまとめる */
+function buildSafeTournamentExportPayload(targetState,customExportedAt,customTitle){
+  var srcState=targetState||state;
+  var parsed=parseTournamentState(srcState);
+  var cleanState=parsed.ok?JSON.parse(JSON.stringify(parsed.state)):JSON.parse(JSON.stringify(freshDefaultState()));
+  ["childSync","privateJwk","privateKey","encryptionKey","pubParam","syncKey"].forEach(function(k){
+    delete cleanState[k];
+  });
+  var tName=String(customTitle||"").trim()||activeTournamentName(cleanState);
+  return {
+    format:"dealth-tournament-v1",
+    exportedAt:customExportedAt||new Date().toISOString(),
+    tournamentName:tName,
+    structureName:structureNameOfState(cleanState),
+    playerCount:Array.isArray(cleanState.players)?cleanState.players.length:0,
+    state:cleanState
+  };
+}
+function exportTournamentJsonFile(targetState,customExportedAt,customTitle){
+  var isCurrent=!targetState||targetState===state;
+  if(isCurrent&&loadRecovery&&loadRecovery.fatal){
+    toast("保存データが壊れているため、上部の「元のデータをファイルに書き出す」をご利用ください");
+    return false;
+  }
+  try{
+    var payload=buildSafeTournamentExportPayload(targetState||state,customExportedAt,customTitle);
+    var jsonText=JSON.stringify(payload,null,2);
+    var blob=new Blob([jsonText],{type:"application/json;charset=utf-8"});
+    var fname="dealth-tournament-"+sanitizeFilenamePart(payload.tournamentName)+"-"+brokenBackupTimestamp()+".json";
+    downloadBlobFile(blob,fname);
+    toast("大会データをファイルに書き出しました");
+    return true;
+  }catch(e){
+    console.error("[DEALTH export] Failed to export JSON",e);
+    toast("大会データの書き出しに失敗しました");
+    return false;
+  }
+}
+/* 表計算ソフトの数式インジェクション対策:
+   先頭（空白除去後を含む）や改行直後が = + - @ タブ CR で始まる文字列セルは ' を補って文字列扱いにする */
+function csvSafeCell(val){
+  if(val===null||val===undefined)return "";
+  if(typeof val==="number"&&Number.isFinite(val))return String(val);
+  var s=String(val);
+  if(/^[\s\u3000]*[=+\-@\t\r]/.test(s)||/[\r\n][\s\u3000]*[=+\-@\t\r]/.test(s)){
+    s="'"+s;
+  }
+  if(/[",\r\n']/.test(s)){
+    return '"'+s.replace(/"/g,'""')+'"';
+  }
+  return s;
+}
+function buildCsvText(rows){
+  return "\uFEFF"+rows.map(function(row){
+    return row.map(csvSafeCell).join(",");
+  }).join("\r\n")+"\r\n";
+}
+function exportPlayersCsvFile(){
+  if(loadRecovery&&loadRecovery.fatal){
+    toast("保存データが壊れているため書き出せません");
+    return false;
+  }
+  try{
+    var tName=activeTournamentName();
+    var amounts=payoutAmounts();
+    var placeMap={},preMap={};
+    var aliveN=entryClosed()?state.noMoreEntry.aliveIds.length:0;
+    recordedPlaces().forEach(function(r){placeMap[r.id]=r.place;});
+    if(entryClosed()){
+      (state.noMoreEntry.preBustedIds||[]).forEach(function(id){preMap[id]=true;});
+    }
+    var rows=[["大会名","通し番号","名前","状態","席(テーブル-席)","REBUY回数","ADD-ON回数","エントリー数","順位","獲得賞金(円)"]];
+    state.players.forEach(function(p){
+      var s=seatOf(p.id);
+      var seatStr=(!p.busted&&s)?((s.ti+1)+"-"+s.entry.seat):"";
+      var rankStr=placeMap[p.id]?(placeMap[p.id]+"位"):(preMap[p.id]?((aliveN+1)+"位以下"):"");
+      var prizeVal=(placeMap[p.id]&&amounts[placeMap[p.id]-1])?amounts[placeMap[p.id]-1]:"";
+      rows.push([
+        tName,
+        p.no,
+        displayName(p),
+        p.busted?"BUST":"参加中",
+        seatStr,
+        p.rebuys||0,
+        p.addons||0,
+        1+(p.rebuys||0),
+        rankStr,
+        prizeVal
+      ]);
+    });
+    var blob=new Blob([buildCsvText(rows)],{type:"text/csv;charset=utf-8"});
+    var fname="dealth-players-"+sanitizeFilenamePart(tName)+"-"+brokenBackupTimestamp()+".csv";
+    downloadBlobFile(blob,fname);
+    toast("参加者一覧CSVを書き出しました");
+    return true;
+  }catch(e){
+    console.error("[DEALTH export] Failed to export players CSV",e);
+    toast("参加者CSVの書き出しに失敗しました");
+    return false;
+  }
+}
+function exportResultsCsvFile(){
+  if(loadRecovery&&loadRecovery.fatal){
+    toast("保存データが壊れているため書き出せません");
+    return false;
+  }
+  try{
+    var tName=activeTournamentName();
+    var amounts=payoutAmounts();
+    var rows=[["大会名","順位","通し番号","名前","獲得賞金(円)","REBUY回数","ADD-ON回数"]];
+    if(entryClosed()){
+      var aliveN=state.noMoreEntry.aliveIds.length;
+      recordedPlaces().forEach(function(r){
+        var p=playerById(r.id);
+        rows.push([
+          tName,
+          r.place+"位",
+          p?p.no:"",
+          p?displayName(p):"?",
+          amounts[r.place-1]||0,
+          p?(p.rebuys||0):0,
+          p?(p.addons||0):0
+        ]);
+      });
+      var left=unrecordedIds();
+      if(left.length>1){
+        left.forEach(function(id){
+          var p=playerById(id);
+          if(!p)return;
+          rows.push([tName,"残り（順位未確定）",p.no,displayName(p),"",p.rebuys||0,p.addons||0]);
+        });
+      }
+      (state.noMoreEntry.preBustedIds||[]).forEach(function(id){
+        var p=playerById(id);
+        rows.push([
+          tName,
+          (aliveN+1)+"位以下",
+          p?p.no:"",
+          p?displayName(p):"?",
+          0,
+          p?(p.rebuys||0):0,
+          p?(p.addons||0):0
+        ]);
+      });
+    }else{
+      state.players.forEach(function(p){
+        rows.push([
+          tName,
+          p.busted?"締切前BUST":"締切前（参加中）",
+          p.no,
+          displayName(p),
+          "",
+          p.rebuys||0,
+          p.addons||0
+        ]);
+      });
+    }
+    var blob=new Blob([buildCsvText(rows)],{type:"text/csv;charset=utf-8"});
+    var fname="dealth-results-"+sanitizeFilenamePart(tName)+"-"+brokenBackupTimestamp()+".csv";
+    downloadBlobFile(blob,fname);
+    toast("結果・賞金CSVを書き出しました");
+    return true;
+  }catch(e){
+    console.error("[DEALTH export] Failed to export results CSV",e);
+    toast("結果CSVの書き出しに失敗しました");
+    return false;
+  }
+}
+function setImportFileError(msg){
+  var box=$("import-file-error");
+  if(!box)return;
+  if(msg){
+    box.textContent=msg;
+    box.hidden=false;
+  }else{
+    box.textContent="";
+    box.hidden=true;
+  }
+}
+async function handleImportTournamentFile(file){
+  if(!file)return false;
+  setImportFileError("");
+  if(file.size>2*1024*1024){
+    var sizeMsg="ファイルサイズが大きすぎます（2MB以下の大会データファイルを選んでください。進行中の大会はそのままです）";
+    setImportFileError(sizeMsg);
+    toast("ファイルが大きすぎるため読み込めませんでした");
+    return false;
+  }
+  var text;
+  try{
+    text=await file.text();
+  }catch(e){
+    setImportFileError("ファイルを読み取れませんでした（進行中の大会はそのままです）");
+    toast("ファイルを読み取れませんでした");
+    return false;
+  }
+  var rawObj;
+  try{
+    rawObj=JSON.parse(text);
+  }catch(e){
+    setImportFileError("JSONとして読み込めないファイルです（進行中の大会はそのままです）");
+    toast("壊れたファイルのため読み込めませんでした（進行中の大会はそのままです）");
+    return false;
+  }
+  if(!isPlainObject(rawObj)||rawObj.privateJwk||rawObj.encryptionKey||(rawObj.v===3&&rawObj.ciphertext)){
+    setImportFileError("DEALTHの大会データファイルではありません（進行中の大会はそのままです）");
+    toast("大会データファイルではないため読み込めませんでした");
+    return false;
+  }
+  var candidate=rawObj;
+  var exportedAt="";
+  var wrapperName="";
+  if(rawObj.format==="dealth-tournament-v1"||(isPlainObject(rawObj.state)&&Array.isArray(rawObj.state.players))){
+    candidate=rawObj.state;
+    if(typeof rawObj.exportedAt==="string")exportedAt=rawObj.exportedAt;
+    else if(typeof rawObj.saved_at==="string")exportedAt=rawObj.saved_at;
+    if(typeof rawObj.tournamentName==="string")wrapperName=rawObj.tournamentName.trim();
+  }
+  var checked=validateExternalTournamentState(candidate);
+  if(!checked.ok){
+    setImportFileError("ファイルを読み込めませんでした: "+(checked.error||"データ形式が不正です")+"（進行中の大会はそのままです）");
+    toast("ファイルが壊れているため読み込めませんでした（進行中の大会はそのままです）");
+    return false;
+  }
+  var effectiveName=String(checked.state.tournamentName||"").trim()||wrapperName||activeTournamentName(checked.state);
+  var effectiveDate=exportedAt||(file.lastModified?new Date(file.lastModified).toISOString():"");
+  pendingLoadContext={
+    fromFile:true,
+    fileName:file.name||"",
+    record:{
+      name:effectiveName,
+      saved_at:effectiveDate,
+      tournament_name:effectiveName,
+      structure_name:structureNameOfState(checked.state)
+    },
+    checkedState:checked.state,
+    pendingLocalId:null
+  };
+  showAppView("load-confirm");
+  return true;
+}
+
 var previousAppView="home";
-var ALL_APP_PAGES=["page-conflict","page-auth","page-recovery","page-save","page-new-room","page-load-confirm","page-history","page-templates"];
+var ALL_APP_PAGES=["page-conflict","page-auth","page-recovery","page-save","page-new-room","page-load-confirm","page-history","page-templates","page-files"];
 function closeDrawer(){
   $("drawer").classList.remove("open");
   $("drawer-backdrop").classList.remove("open");
@@ -3065,11 +3363,13 @@ function showAppView(view,remember){
   $("page-load-confirm").classList.toggle("on",view==="load-confirm");
   $("page-history").classList.toggle("on",view==="history");
   $("page-templates").classList.toggle("on",view==="templates");
+  $("page-files").classList.toggle("on",view==="files");
   $("home-view").style.display=view==="home"?"block":"none";
   closeDrawer();
   if(view==="conflict")renderConflictComparison();
   if(view==="history")renderTournamentHistory();
   if(view==="templates")renderTemplatesPage(true);
+  if(view==="files")setImportFileError("");
   if(view==="save"){
     pendingSaveLocalId=null;
     $("save-cloud-note").hidden=true;
@@ -3087,12 +3387,18 @@ function showAppView(view,remember){
   if(view==="load-confirm"&&pendingLoadContext){
     var rec=pendingLoadContext.record;
     var st=pendingLoadContext.checkedState;
-    $("load-target-title").textContent="選択した大会: "+(rec.name||"無題の大会");
+    var fromFile=!!pendingLoadContext.fromFile;
+    if($("load-confirm-heading")){
+      $("load-confirm-heading").textContent=fromFile?"ファイルから大会を読み込む":"過去の大会を読み込む";
+    }
+    $("load-target-title").textContent=(fromFile?"読み込む大会: ":"選択した大会: ")+(rec.name||"無題の大会");
     var pCount=Array.isArray(st.players)?st.players.length:0;
-    var dateStr=formatSavedAt(rec.saved_at);
-    $("load-target-meta").textContent=(dateStr?dateStr+" / ":"")+
-      (rec.structure_name||structureNameOfState(st)||"ストラクチャー名なし")+
-      " / 参加者 "+pCount+"人";
+    var dateStr=formatSavedAt(rec.saved_at)||"日時記録なし";
+    var fileNote=(fromFile&&pendingLoadContext.fileName)?(" / ファイル: "+pendingLoadContext.fileName):"";
+    $("load-target-meta").textContent="日時: "+dateStr+
+      " / 参加者 "+pCount+"人"+
+      " / ストラクチャー: "+(rec.structure_name||structureNameOfState(st)||"ストラクチャー名なし")+
+      fileNote;
     var isFatalLock=!!(loadRecovery&&loadRecovery.fatal);
     $("load-backup-box").hidden=isFatalLock;
     $("load-save-and-apply").hidden=isFatalLock;
@@ -3682,6 +3988,23 @@ function bindAppNavigation(){
     if(!templateDraft)templateDraft=buildTemplateFromTournamentState(state,"");
     showAppView("templates");
   });
+  $("menu-files").addEventListener("click",function(){showAppView("files");});
+  $("files-back").addEventListener("click",function(){showAppView("home");});
+  $("btn-export-json").addEventListener("click",function(){exportTournamentJsonFile(state);});
+  $("btn-export-players-csv").addEventListener("click",exportPlayersCsvFile);
+  $("btn-export-results-csv").addEventListener("click",exportResultsCsvFile);
+  if($("export-players-csv"))$("export-players-csv").addEventListener("click",exportPlayersCsvFile);
+  if($("export-results-csv"))$("export-results-csv").addEventListener("click",exportResultsCsvFile);
+  $("btn-import-json").addEventListener("click",function(){
+    var inp=$("import-tournament-file");
+    inp.value="";
+    inp.click();
+  });
+  $("import-tournament-file").addEventListener("change",function(){
+    var file=this.files&&this.files[0];
+    this.value="";
+    if(file)handleImportTournamentFile(file);
+  });
   if($("po-save-template"))$("po-save-template").addEventListener("click",function(){
     templateDraft=buildTemplateFromTournamentState(state,"");
     showAppView("templates");
@@ -3815,8 +4138,13 @@ function bindAppNavigation(){
     showAppView("home");
     toast("端末に大会を保存し、新しい大会を始めました");
   });
-  $("load-confirm-back").addEventListener("click",function(){pendingLoadContext=null;showAppView("history");});
-  $("load-cancel").addEventListener("click",function(){pendingLoadContext=null;showAppView("history");});
+  function cancelLoadConfirm(){
+    var backTo=(pendingLoadContext&&pendingLoadContext.fromFile)?"files":"history";
+    pendingLoadContext=null;
+    showAppView(backTo);
+  }
+  $("load-confirm-back").addEventListener("click",cancelLoadConfirm);
+  $("load-cancel").addEventListener("click",cancelLoadConfirm);
   $("load-save-and-apply").addEventListener("click",function(){confirmLoadTournament(true);});
   $("load-apply-without-save").addEventListener("click",function(){confirmLoadTournament(false);});
   $("load-proceed-local").addEventListener("click",function(){
