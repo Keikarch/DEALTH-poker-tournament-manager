@@ -1904,6 +1904,10 @@ function stripAuthCallbackParamsFromUrl(){
     history.replaceState({},document.title,nextUrl);
   }catch(e){}
 }
+function clearAuthFormInputs(clearEmail){
+  if($("auth-password"))$("auth-password").value="";
+  if(clearEmail&&$("auth-email"))$("auth-email").value="";
+}
 function initCloudClient(){
   if(cloudClient)return true;
   if(!dealthCloudConfigured())return false;
@@ -1926,6 +1930,7 @@ function initCloudClient(){
         checkedCloudUserId=null;
         clearCloudConflictState();
         clearPasswordRecoveryState();
+        clearAuthFormInputs(true);
         /* 別のタブでのログアウトなど、この画面の操作以外でログインが切れた場合も、
            クラウドに保存済みなら端末から消す（ログインし直せば戻せる）。
            保存できていない変更がある間は、大会中のデータを失わないよう残して知らせる */
@@ -2814,6 +2819,7 @@ function clearLocalAccountData(){
   checkedCloudUserId=null;
   clearCloudConflictState();
   clearPasswordRecoveryState();
+  clearAuthFormInputs(true);
   [STORAGE_KEY,LOCAL_META_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY].forEach(function(key){
     try{localStorage.removeItem(key);}catch(e){}
   });
@@ -2852,6 +2858,7 @@ function clearLocalAccountData(){
   return localAccountClearing;
 }
 async function handleLoginState(authEvent){
+  var prevUserId=cloudUser?cloudUser.id:null;
   var result;
   try{
     result=await cloudClient.auth.getSession();
@@ -2867,6 +2874,9 @@ async function handleLoginState(authEvent){
   }
   var session=result.data&&result.data.session;
   if(session&&session.user){
+    /* 別アカウントへ切り替わった場合は前のメールアドレスとパスワードを消す。通常ログイン成功時はパスワードを消す */
+    if(prevUserId&&prevUserId!==session.user.id)clearAuthFormInputs(true);
+    else if(!prevUserId)clearAuthFormInputs(false);
     var isNewUserCheck=checkedCloudUserId!==session.user.id;
     cloudUser=session.user;
     $("drawer-guest").hidden=true;
@@ -2883,6 +2893,7 @@ async function handleLoginState(authEvent){
       await loadCloudTournament();
     }
   }else{
+    if(prevUserId)clearAuthFormInputs(true);
     cloudUser=null;
     checkedCloudUserId=null;
     clearCloudConflictState();
@@ -2921,10 +2932,12 @@ async function authSubmit(){
       ? await cloudClient.auth.signUp({email:email,password:password,options:{emailRedirectTo:location.origin+location.pathname}})
       : await cloudClient.auth.signInWithPassword({email:email,password:password});
     if(result.error)throw result.error;
+    clearAuthFormInputs(false);
     if(authMode==="signup" && !result.data.session){
       toast("確認メールを送信しました");
     }else{
       toast(authMode==="signup"?"登録しました":"ログインしました");
+      if($("page-auth").classList.contains("on"))showAppView("home");
     }
   }catch(e){toast(e.message||"認証に失敗しました");}
 }
