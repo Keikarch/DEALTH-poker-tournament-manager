@@ -85,7 +85,9 @@
   .cloud-status.saving i{background:#e6b84a}
   .cloud-status.failed{cursor:pointer;color:var(--warn);text-decoration:underline;text-underline-offset:3px;user-select:none}
   .cloud-status.failed i{background:var(--warn)}
-  .cloud-status.failed:hover,.cloud-error-detail:hover{opacity:.85}
+  .cloud-status.conflict{cursor:pointer;color:#e6b84a;text-decoration:underline;text-underline-offset:3px;user-select:none}
+  .cloud-status.conflict i{background:#e6b84a}
+  .cloud-status.failed:hover,.cloud-status.conflict:hover,.cloud-error-detail:hover{opacity:.85}
   .cloud-error-detail{margin:0 0 12px;padding:8px 10px;border:1px solid var(--warn)!important;background:rgba(255,80,80,.08);color:var(--warn);font-size:12px;line-height:1.45;overflow-wrap:anywhere;word-break:break-word;cursor:pointer}
   .cloud-error-detail::after{content:"（クリックして再読込）";display:inline-block;margin-left:8px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
   .cloud-error-detail[hidden]{display:none}
@@ -93,6 +95,15 @@
   .recovery-banner[hidden]{display:none}
   .recovery-banner h2{margin:0 0 6px;font-size:15px;color:var(--warn);letter-spacing:.06em}
   .recovery-banner p{margin:0;font-size:13px;color:var(--dim);line-height:1.55;overflow-wrap:anywhere}
+  .conflict-banner{margin:0 0 14px;padding:10px 12px;border:1px solid #e6b84a!important;background:#1c1708;color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px}
+  .conflict-banner[hidden]{display:none}
+  .conflict-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+  @media (max-width:600px){.conflict-grid{grid-template-columns:1fr}}
+  .conflict-card{border:1px solid var(--line-soft)!important;background:#111;padding:14px}
+  .conflict-card h2{margin:0 0 10px;font-size:15px;letter-spacing:.06em}
+  .conflict-dl{margin:0;display:grid;gap:8px;font-size:13px}
+  .conflict-dl dt{color:var(--faint);font-size:11px;letter-spacing:.05em}
+  .conflict-dl dd{margin:2px 0 0;color:var(--ink);overflow-wrap:anywhere}
   .brand-header{height:64px;justify-content:flex-start}
   .brand-header .brand-link{flex:1}
   .brand-header .brand-link img{width:220px;height:58px;object-fit:contain;object-position:left center}
@@ -515,6 +526,41 @@
       <button type="button" class="ghost" id="recovery-continue" hidden>このまま続ける（閉じる）</button>
     </div>
   </div>
+  <div class="conflict-banner" id="conflict-banner" role="region" aria-label="クラウド同期の競合" hidden>
+    <span>クラウドとこの端末で大会データが異なっています（自動同期を停止中）。</span>
+    <button type="button" class="mini primary" id="conflict-banner-open">見比べて選ぶ</button>
+  </div>
+  <section class="app-page" id="page-conflict">
+    <div class="app-page-header"><h1>クラウドと端末のデータ選択</h1><button id="conflict-back">後で決める</button></div>
+    <div class="box">
+      <p class="hint" style="margin-top:0">クラウドとこの端末に異なる大会データがあります。内容を見比べて、どちらを使うか選んでください。どちらを選んでも、上書きされる側は先に「過去の大会」へ控えを残します。「後で決める」を選ぶとどちらも変えずに自動同期を一時停止します。</p>
+      <div class="conflict-grid">
+        <div class="conflict-card">
+          <h2>クラウドのデータ</h2>
+          <dl class="conflict-dl">
+            <div><dt>大会名</dt><dd id="conflict-cloud-name">—</dd></div>
+            <div><dt>最終更新日時</dt><dd id="conflict-cloud-updated">—</dd></div>
+            <div><dt>参加者数</dt><dd id="conflict-cloud-players">—</dd></div>
+            <div><dt>今のレベル</dt><dd id="conflict-cloud-level">—</dd></div>
+          </dl>
+        </div>
+        <div class="conflict-card">
+          <h2>この端末のデータ</h2>
+          <dl class="conflict-dl">
+            <div><dt>大会名</dt><dd id="conflict-local-name">—</dd></div>
+            <div><dt>最終更新日時</dt><dd id="conflict-local-updated">—</dd></div>
+            <div><dt>参加者数</dt><dd id="conflict-local-players">—</dd></div>
+            <div><dt>今のレベル</dt><dd id="conflict-local-level">—</dd></div>
+          </dl>
+        </div>
+      </div>
+      <div class="row mt">
+        <button type="button" class="primary" id="conflict-use-cloud">クラウドのデータを使う</button>
+        <button type="button" id="conflict-use-local">この端末のデータを使う</button>
+        <button type="button" class="ghost" id="conflict-defer">後で決める</button>
+      </div>
+    </div>
+  </section>
   <section class="app-page auth-page" id="page-auth">
     <div class="app-page-header"><h1>ログイン・新規登録</h1><button id="auth-back">閉じる</button></div>
     <div class="box">
@@ -1641,9 +1687,24 @@ function downloadBrokenRawData(){
     toast("ファイルの書き出しに失敗しました");
   }
 }
+var LOCAL_META_KEY="dealth-local-meta-v1";
+function readLocalUpdatedAt(){
+  try{
+    var meta=JSON.parse(localStorage.getItem(LOCAL_META_KEY)||"null");
+    return (meta&&typeof meta.updatedAt==="string")?meta.updatedAt:"";
+  }catch(e){return "";}
+}
+function writeLocalUpdatedAt(iso){
+  try{
+    localStorage.setItem(LOCAL_META_KEY,JSON.stringify({updatedAt:iso||new Date().toISOString()}));
+  }catch(e){}
+}
 function save(){
   if(storageWriteBlocked) return false;
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+  try{
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    writeLocalUpdatedAt();
+  }catch(e){}
   scheduleCloudSave();
   if(typeof scheduleChildPublish === "function") scheduleChildPublish();
   return true;
@@ -1656,12 +1717,15 @@ var LANDING_KEY="dealth-landing-seen-v1";
 var MIGRATION_KEY="dealth-cloud-migration-v1";
 var cloudClient=null;
 var cloudUser=null;
+var checkedCloudUserId=null;
 var cloudSaveTimer=null;
 var cloudConflictRow=null;
+var conflictResolveInFlight=false;
 var cloudSaveInFlight=false;
 var cloudLoadInFlight=false;
 var cloudRetryInFlight=false;
 var cloudStatusMode="";
+var explicitSignOutInFlight=false;
 var authMode="login";
 
 function dealthConfig(){
@@ -1674,15 +1738,18 @@ function dealthCloudConfigured(){
 function setCloudStatus(mode,text,detail){
   cloudStatusMode=mode||"";
   var isFailed=mode==="failed";
+  var isConflict=mode==="conflict";
+  var isActionable=isFailed||isConflict;
   var box=$("cloud-status");
   if(box){
     box.className="cloud-status"+(mode?" "+mode:"");
     box.querySelector("span").textContent=text;
     var baseTitle=detail||text;
     var baseLabel=detail?text+": "+detail:text;
-    box.title=isFailed?baseTitle+"（クリックして再読込）":baseTitle;
-    box.setAttribute("aria-label",isFailed?baseLabel+"（クリックして再読込）":baseLabel);
-    if(isFailed){
+    var suffix=isFailed?"（クリックして再読込）":(isConflict?"（クリックして選択画面を開く）":"");
+    box.title=baseTitle+suffix;
+    box.setAttribute("aria-label",baseLabel+suffix);
+    if(isActionable){
       box.setAttribute("role","button");
       box.tabIndex=0;
     }else{
@@ -1738,8 +1805,29 @@ function setMigrationStatus(text){
   var el=$("migration-status");
   if(el)el.textContent=text;
 }
+/* キーの並び順（Postgres jsonb の並び替え）に左右されない正規化文字列で比べる */
+function sortKeysDeep(value){
+  if(Array.isArray(value))return value.map(sortKeysDeep);
+  if(isPlainObject(value)){
+    var out={};
+    Object.keys(value).sort().forEach(function(k){
+      if(value[k]!==undefined)out[k]=sortKeysDeep(value[k]);
+    });
+    return out;
+  }
+  return value;
+}
 function canonicalState(value){
-  try{return JSON.stringify(value);}catch(e){return "";}
+  try{return JSON.stringify(sortKeysDeep(value));}catch(e){return "";}
+}
+function statesEquivalent(a,b){
+  var ca=canonicalState(a),cb=canonicalState(b);
+  if(ca&&ca===cb)return true;
+  var pa=parseTournamentState(a),pb=parseTournamentState(b);
+  if(pa.ok&&!pa.partial&&pb.ok&&!pb.partial){
+    return canonicalState(pa.state)===canonicalState(pb.state);
+  }
+  return false;
 }
 function currentLocalState(){
   try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"null");}catch(e){return null;}
@@ -1754,14 +1842,25 @@ function initCloudClient(){
         flowType:"pkce"}
     });
     cloudClient.auth.onAuthStateChange(function(event){
-      /* 別のタブでのログアウトなど、この画面の操作以外でログインが切れた場合も、
-         クラウドに保存済みなら端末から消す（ログインし直せば戻せる）。
-         保存できていない変更がある間は、大会中のデータを失わないよう残して知らせる */
-      if(event==="SIGNED_OUT"&&cloudUser&&!explicitSignOutInFlight){
-        if(cloudStatusMode==="saved"&&!cloudSaveInFlight)clearLocalAccountData();
-        else toast("ログインが切れました。クラウドに保存できていない変更があるため、この端末のデータは残しています");
+      if(event==="SIGNED_OUT"){
+        checkedCloudUserId=null;
+        clearCloudConflictState();
+        /* 別のタブでのログアウトなど、この画面の操作以外でログインが切れた場合も、
+           クラウドに保存済みなら端末から消す（ログインし直せば戻せる）。
+           保存できていない変更がある間は、大会中のデータを失わないよう残して知らせる */
+        if(cloudUser&&!explicitSignOutInFlight){
+          if(cloudStatusMode==="saved"&&!cloudSaveInFlight)clearLocalAccountData();
+          else toast("ログインが切れました。クラウドに保存できていない変更があるため、この端末のデータは残しています");
+        }
+        handleLoginState(event);
+        return;
       }
-      handleLoginState();
+      /* トークン自動更新などのイベントでは、クラウドと端末の比較確認を繰り返し出さない */
+      if(event==="TOKEN_REFRESHED"||event==="USER_UPDATED"){
+        handleLoginState(event);
+        return;
+      }
+      handleLoginState(event);
     });
     return true;
   }catch(e){
@@ -1787,8 +1886,12 @@ async function useCloudRow(row){
     return false;
   }
   clearLoadRecoveryLock();
+  clearCloudConflictState();
   state=checked.state;
-  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){}
+  try{
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+    writeLocalUpdatedAt(row.updated_at||new Date().toISOString());
+  }catch(e){}
   nextId=1;
   state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
   editingId=null;
@@ -1808,20 +1911,30 @@ async function saveCloudNow(showComplete){
     return false;
   }
   if(!cloudClient||!cloudUser){setCloudStatus("",dealthCloudConfigured()?"未ログイン":"ローカル");return false;}
+  /* 競合が未解決の間は、手動の「今すぐクラウドに同期」でも確認なしに上書きしない */
+  if(cloudConflictRow){
+    if(showComplete){
+      showAppView("conflict");
+      toast("クラウドと端末のデータが異なっています。見比べてどちらを使うか選んでください");
+    }
+    return false;
+  }
   if(cloudSaveInFlight)return false;
   cloudSaveInFlight=true;
   setCloudStatus("saving","クラウド保存中");
   try{
+    var nowIso=new Date().toISOString();
     var result=await cloudClient.from(CLOUD_TABLE).upsert({
       user_id:cloudUser.id,
       state:state,
-      updated_at:new Date().toISOString()
+      updated_at:nowIso
     },{onConflict:"user_id"});
     if(result.error)throw result.error;
+    writeLocalUpdatedAt(nowIso);
     try{localStorage.setItem(MIGRATION_KEY,"cloud");}catch(e){}
     setCloudStatus("saved","クラウド保存済み");
     setMigrationStatus("クラウド保存を使用中");
-    if(showComplete)toast("クラウドへ保存しました");
+    if(showComplete)toast("クラウドへ同期しました");
     return true;
   }catch(e){
     reportCloudError("tournament save",e,"クラウド保存失敗");
@@ -2133,7 +2246,7 @@ async function deleteTournamentRecord(record){
 }
 
 var previousAppView="home";
-var ALL_APP_PAGES=["page-auth","page-save","page-new-room","page-load-confirm","page-history"];
+var ALL_APP_PAGES=["page-conflict","page-auth","page-save","page-new-room","page-load-confirm","page-history"];
 function closeDrawer(){
   $("drawer").classList.remove("open");
   $("drawer-backdrop").classList.remove("open");
@@ -2144,14 +2257,90 @@ function openDrawer(){
   $("drawer-backdrop").classList.add("open");
   $("drawer").setAttribute("aria-hidden","false");
 }
+function summarizeTournamentForConflict(rawState,updatedAtIso){
+  var parsed=parseTournamentState(rawState);
+  if(!parsed.ok){
+    return {
+      name:"（読み込めないデータ）",
+      updated:formatSavedAt(updatedAtIso)||"記録なし",
+      players:"—",
+      level:"—"
+    };
+  }
+  var st=parsed.state;
+  var pCount=st.players.length;
+  var entries=st.players.reduce(function(sum,p){return sum+1+(p.rebuys||0);},0);
+  var remaining=st.players.filter(function(p){return !p.busted;}).length;
+  var t=st.timer||{};
+  var levels=Array.isArray(t.levels)&&t.levels.length?t.levels:timerPresetLevels();
+  var idx=Math.min(Math.max(0,Number(t.lv)||0),levels.length-1);
+  var cur=levels[idx];
+  var levelText;
+  if(cur&&cur[4]===1){
+    levelText="BREAK（"+cur[0]+"分）";
+  }else if(cur){
+    var playNo=0;
+    for(var i=0;i<=idx;i++){if(levels[i]&&levels[i][4]!==1)playNo++;}
+    levelText="LEVEL "+playNo+"（"+cur[1]+" / "+cur[2]+"）";
+  }else{
+    levelText="LEVEL 1";
+  }
+  levelText+=t.running?"・進行中":"・停止中";
+  return {
+    name:savedTournamentName(st),
+    updated:formatSavedAt(updatedAtIso)||"記録なし",
+    players:pCount+"人（エントリー "+entries+" / 残り "+remaining+"人）",
+    level:levelText
+  };
+}
+function renderConflictComparison(){
+  if(!cloudConflictRow)return;
+  var cloudSummary=summarizeTournamentForConflict(cloudConflictRow.state,cloudConflictRow.updated_at);
+  var localSummary=summarizeTournamentForConflict(state,readLocalUpdatedAt());
+  $("conflict-cloud-name").textContent=cloudSummary.name;
+  $("conflict-cloud-updated").textContent=cloudSummary.updated;
+  $("conflict-cloud-players").textContent=cloudSummary.players;
+  $("conflict-cloud-level").textContent=cloudSummary.level;
+  $("conflict-local-name").textContent=localSummary.name;
+  $("conflict-local-updated").textContent=localSummary.updated;
+  $("conflict-local-players").textContent=localSummary.players;
+  $("conflict-local-level").textContent=localSummary.level;
+}
+function renderCloudConflictIndicators(){
+  var hasConflict=!!cloudConflictRow;
+  var banner=$("conflict-banner");
+  if(banner)banner.hidden=!hasConflict||IS_CHILD;
+  var authNote=$("account-conflict");
+  if(authNote){
+    authNote.hidden=!hasConflict;
+    authNote.textContent=hasConflict
+      ? "クラウドとこの端末の大会データが異なっています（自動同期を停止中）。上部の「見比べて選ぶ」から選択してください。"
+      : "";
+  }
+  if(hasConflict){
+    setCloudStatus("conflict","競合未解決","クラウドと端末のデータが異なります");
+    setMigrationStatus("クラウドと端末の競合が未解決です（自動同期を停止中）");
+  }
+}
+function clearCloudConflictState(){
+  cloudConflictRow=null;
+  var banner=$("conflict-banner");
+  if(banner)banner.hidden=true;
+  var authNote=$("account-conflict");
+  if(authNote){
+    authNote.hidden=true;
+    authNote.textContent="";
+  }
+}
 function showAppView(view,remember){
   if(IS_CHILD)return;
-  if(remember!==false&&view!=="home"&&view!=="load-confirm")previousAppView=view;
+  if(remember!==false&&view!=="home"&&view!=="load-confirm"&&view!=="conflict")previousAppView=view;
   ALL_APP_PAGES.concat(["home-view"]).forEach(function(id){
     var el=$(id);
     if(el)el.hidden=false;
   });
   $("landing").hidden=true;
+  $("page-conflict").classList.toggle("on",view==="conflict");
   $("page-auth").classList.toggle("on",view==="auth");
   $("page-save").classList.toggle("on",view==="save");
   $("page-new-room").classList.toggle("on",view==="new-room");
@@ -2159,6 +2348,7 @@ function showAppView(view,remember){
   $("page-history").classList.toggle("on",view==="history");
   $("home-view").style.display=view==="home"?"block":"none";
   closeDrawer();
+  if(view==="conflict")renderConflictComparison();
   if(view==="history")renderTournamentHistory();
   if(view==="save"){
     pendingSaveLocalId=null;
@@ -2284,6 +2474,63 @@ function resetTournamentForNewRoom(){
   rotateChildRoomAndPublish(true);
   renderAll();
 }
+function openCloudConflict(row){
+  cloudConflictRow=row;
+  renderCloudConflictIndicators();
+  showAppView("conflict");
+}
+function deferCloudConflict(){
+  if(!cloudConflictRow){showAppView("home");return;}
+  renderCloudConflictIndicators();
+  showAppView("home");
+  toast("自動同期を停止しています。上部の「見比べて選ぶ」からいつでも選択できます");
+}
+async function resolveCloudConflict(choice){
+  if(!cloudConflictRow||conflictResolveInFlight)return;
+  var row=cloudConflictRow;
+  var buttons=["conflict-use-cloud","conflict-use-local","conflict-defer"];
+  conflictResolveInFlight=true;
+  buttons.forEach(function(id){if($(id))$(id).disabled=true;});
+  try{
+    if(choice==="cloud"){
+      var checkedCloud=validateExternalTournamentState(row.state);
+      if(!checkedCloud.ok){
+        toast("クラウドのデータが壊れているため切り替えられません");
+        return;
+      }
+      /* 上書きされる端末側のデータを先に「過去の大会」へ控えとして残す */
+      var localBackupName="[この端末の控え] "+savedTournamentName(state);
+      await saveSnapshotToHistory(localBackupName,state,null);
+      var applied=await useCloudRow(row);
+      if(applied){
+        showAppView("home");
+        toast("この端末のデータを「過去の大会」に残し、クラウドのデータを使います");
+      }
+    }else if(choice==="local"){
+      /* 上書きされるクラウド側のデータを先に「過去の大会」へ控えとして残す */
+      var parsedCloud=parseTournamentState(row.state);
+      if(parsedCloud.ok){
+        var cloudBackupName="[クラウドの控え] "+savedTournamentName(parsedCloud.state);
+        await saveSnapshotToHistory(cloudBackupName,parsedCloud.state,null);
+      }
+      clearCloudConflictState();
+      var savedOk=await saveCloudNow(false);
+      if(!savedOk){
+        cloudConflictRow=row;
+        renderCloudConflictIndicators();
+        return;
+      }
+      showAppView("home");
+      toast("クラウドのデータを「過去の大会」に残し、この端末のデータを同期しました");
+    }
+  }catch(e){
+    console.error("[DEALTH conflict] Failed to resolve cloud conflict",e);
+    toast(e&&e.message?e.message:"データの切り替えに失敗しました");
+  }finally{
+    conflictResolveInFlight=false;
+    buttons.forEach(function(id){if($(id))$(id).disabled=false;});
+  }
+}
 async function loadCloudTournament(){
   if(!cloudClient||!cloudUser)return false;
   if(storageWriteBlocked){
@@ -2299,14 +2546,11 @@ async function loadCloudTournament(){
   try{
     var row=await fetchCloudRow();
     if(!cloudUser||cloudUser.id!==targetUserId)return false;
+    checkedCloudUserId=targetUserId;
     var localRaw=currentLocalState();
     if(row){
-      if(localRaw && canonicalState(localRaw)!==canonicalState(row.state)){
-        var useCloud=confirm("クラウドとブラウザに異なる大会データがあります。クラウドデータを読み込みますか？「キャンセル」でローカルをクラウドへ保存します。");
-        if(useCloud)await useCloudRow(row);
-        else await saveCloudNow(true);
-      }else if(localRaw){
-        await useCloudRow(row);
+      if(localRaw && !statesEquivalent(localRaw,row.state)){
+        openCloudConflict(row);
       }else{
         await useCloudRow(row);
       }
@@ -2324,6 +2568,7 @@ async function loadCloudTournament(){
     return true;
   }catch(e){
     if(cloudUser&&cloudUser.id===targetUserId){
+      checkedCloudUserId=null;
       reportCloudError("tournament load",e,"クラウド読込失敗");
       toast("クラウドデータの読み込みに失敗しました");
     }
@@ -2340,8 +2585,8 @@ function localOnlyHistoryCount(){
 }
 async function flushCloudSaveBeforeLogout(){
   if(!cloudClient||!cloudUser)return true;
-  /* 読込・保存に失敗している間は、古いかもしれない端末のデータでクラウドを上書きしない */
-  if(storageWriteBlocked||cloudStatusMode==="failed"||cloudLoadInFlight)return false;
+  /* 読込・保存に失敗している間や競合未解決の間は、端末のデータでクラウドを上書きしない */
+  if(storageWriteBlocked||cloudConflictRow||cloudStatusMode==="failed"||cloudLoadInFlight)return false;
   for(var i=0;i<50&&cloudSaveInFlight;i++)await new Promise(function(r){setTimeout(r,100);});
   clearTimeout(cloudSaveTimer);
   return await saveCloudNow(false);
@@ -2351,7 +2596,9 @@ function clearLocalAccountData(){
   clearTimeout(cloudSaveTimer);
   /* 消したあとの初期状態をクラウドへ保存しないよう、先に利用者を外す */
   cloudUser=null;
-  [STORAGE_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY].forEach(function(key){
+  checkedCloudUserId=null;
+  clearCloudConflictState();
+  [STORAGE_KEY,LOCAL_META_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY].forEach(function(key){
     try{localStorage.removeItem(key);}catch(e){}
   });
   try{
@@ -2388,13 +2635,15 @@ function clearLocalAccountData(){
   })().finally(function(){localAccountClearing=null;});
   return localAccountClearing;
 }
-async function handleLoginState(){
+async function handleLoginState(authEvent){
   var result;
   try{
     result=await cloudClient.auth.getSession();
     if(result.error)throw result.error;
   }catch(e){
     cloudUser=null;
+    checkedCloudUserId=null;
+    clearCloudConflictState();
     $("drawer-guest").hidden=false;
     $("drawer-user").hidden=true;
     reportCloudError("auth session check",e,"クラウド認証確認失敗");
@@ -2402,19 +2651,30 @@ async function handleLoginState(){
   }
   var session=result.data&&result.data.session;
   if(session&&session.user){
+    var isNewUserCheck=checkedCloudUserId!==session.user.id;
     cloudUser=session.user;
     $("drawer-guest").hidden=true;
     $("drawer-user").hidden=false;
     $("drawer-user-email").textContent=session.user.email||session.user.id;
-    await loadCloudTournament();
+    /* 起動時とログイン直後（別ユーザーへの切り替えを含む）だけ確認し、
+       トークン自動更新やタブ復帰のたびに確認を出さない */
+    if(isNewUserCheck&&authEvent!=="TOKEN_REFRESHED"&&authEvent!=="USER_UPDATED"){
+      await loadCloudTournament();
+    }
   }else{
     cloudUser=null;
+    checkedCloudUserId=null;
+    clearCloudConflictState();
     $("drawer-guest").hidden=false;
     $("drawer-user").hidden=true;
     setCloudStatus("", "ローカル");
   }
 }
 async function retryCloudLoad(){
+  if(cloudStatusMode==="conflict"&&cloudConflictRow){
+    showAppView("conflict");
+    return true;
+  }
   if(cloudStatusMode!=="failed")return false;
   if(cloudRetryInFlight||cloudLoadInFlight||cloudSaveInFlight)return false;
   cloudRetryInFlight=true;
@@ -2424,7 +2684,7 @@ async function retryCloudLoad(){
       return await loadCloudTournament();
     }
     setCloudStatus("", "クラウド確認中");
-    await handleLoginState();
+    await handleLoginState("RETRY");
     return cloudStatusMode!=="failed";
   }finally{
     cloudRetryInFlight=false;
@@ -2461,7 +2721,7 @@ function bindAccountUI(){
     if(!el)return;
     el.addEventListener("click",function(){retryCloudLoad();});
     el.addEventListener("keydown",function(e){
-      if(cloudStatusMode!=="failed")return;
+      if(cloudStatusMode!=="failed"&&cloudStatusMode!=="conflict")return;
       if(e.key==="Enter"||e.key===" "){
         e.preventDefault();
         retryCloudLoad();
@@ -2617,6 +2877,11 @@ function bindAppNavigation(){
     if(!pendingLoadContext)return;
     applyLoadedTournamentState(pendingLoadContext.checkedState);
   });
+  $("conflict-banner-open").addEventListener("click",function(){showAppView("conflict");});
+  $("conflict-back").addEventListener("click",deferCloudConflict);
+  $("conflict-defer").addEventListener("click",deferCloudConflict);
+  $("conflict-use-cloud").addEventListener("click",function(){resolveCloudConflict("cloud");});
+  $("conflict-use-local").addEventListener("click",function(){resolveCloudConflict("local");});
   var brand=document.querySelector(".brand-link");
   if(brand)brand.addEventListener("click",function(e){e.preventDefault();showAppView("home");});
   if($("recovery-export"))$("recovery-export").addEventListener("click",downloadBrokenRawData);
