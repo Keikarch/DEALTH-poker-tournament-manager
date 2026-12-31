@@ -12,7 +12,7 @@
 <!-- 読み込み・通信できる先を限定する。Supabaseのプロジェクトを変えたら connect-src も
      supabase-config.js と同じURLに合わせること。インラインのscriptがあるため 'unsafe-inline' は残す
      （JavaScriptを別ファイルに分けたら外す: #27）。frame-ancestors はmetaでは効かないためCloudflareのヘッダで付ける。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://ekdqggmmiyvzsraseyuw.supabase.co wss://ekdqggmmiyvzsraseyuw.supabase.co; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://ekdqggmmiyvzsraseyuw.supabase.co wss://ekdqggmmiyvzsraseyuw.supabase.co; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <meta name="referrer" content="strict-origin" />
@@ -29,15 +29,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+JP:wght@400;500;700&family=M+PLUS+2:wght@300;400;500;600;800&display=swap" rel="stylesheet" />
-<!-- 外部スクリプトはバージョンを固定し、SRIで中身を照合する。更新するときは integrity も計算し直す:
-     curl -sSL <URL> | openssl dgst -sha384 -binary | openssl base64 -A -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
-  integrity="sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU"
-  crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-<!-- npmに公開された元ファイル（すでに圧縮済み）をそのまま使う。jsDelivrが自動生成する .min.js は中身が変わりうるため使わない -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"
-  integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p"
-  crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<!-- オフラインでも開けるよう、外部部品（qrcodejs 1.0.0 / @supabase/supabase-js 2.121.0）は同一オリジンの vendor/ に同梱する -->
+<script src="vendor/qrcode.min.js"></script>
+<script src="vendor/supabase.js"></script>
 <script src="supabase-config.js"></script>
 <style>
   /* ============================================================
@@ -537,6 +531,13 @@
     <div class="row" style="flex:none">
       <button type="button" class="mini primary" id="recovery-reopen-btn">新しいパスワードを設定</button>
       <button type="button" class="mini ghost" id="recovery-dismiss-btn">閉じる</button>
+    </div>
+  </div>
+  <div class="conflict-banner" id="app-update-banner" role="status" hidden>
+    <span>新しいバージョンのDEALTHがあります（大会データはそのまま引き継がれます）。</span>
+    <div class="row" style="flex:none">
+      <button type="button" class="mini primary" id="app-update-apply">今すぐ切り替える</button>
+      <button type="button" class="mini ghost" id="app-update-dismiss">後で</button>
     </div>
   </div>
   <section class="app-page" id="page-conflict">
@@ -1964,15 +1965,29 @@ function downloadBrokenRawData(){
   }
 }
 var LOCAL_META_KEY="dealth-local-meta-v1";
-function readLocalUpdatedAt(){
+var cloudPendingOfflineSave=false;
+function readLocalMeta(){
   try{
     var meta=JSON.parse(localStorage.getItem(LOCAL_META_KEY)||"null");
-    return (meta&&typeof meta.updatedAt==="string")?meta.updatedAt:"";
-  }catch(e){return "";}
+    return isPlainObject(meta)?meta:{};
+  }catch(e){return {};}
 }
-function writeLocalUpdatedAt(iso){
+function readLocalUpdatedAt(){
+  var meta=readLocalMeta();
+  return typeof meta.updatedAt==="string"?meta.updatedAt:"";
+}
+function readLastCloudUpdatedAt(){
+  var meta=readLocalMeta();
+  return typeof meta.lastCloudUpdatedAt==="string"?meta.lastCloudUpdatedAt:"";
+}
+function writeLocalUpdatedAt(iso,cloudSyncedIso){
   try{
-    localStorage.setItem(LOCAL_META_KEY,JSON.stringify({updatedAt:iso||new Date().toISOString()}));
+    var prev=readLocalMeta();
+    var next={
+      updatedAt:iso||new Date().toISOString(),
+      lastCloudUpdatedAt:cloudSyncedIso!==undefined?(cloudSyncedIso||""):(prev.lastCloudUpdatedAt||"")
+    };
+    localStorage.setItem(LOCAL_META_KEY,JSON.stringify(next));
   }catch(e){}
 }
 function save(){
@@ -2222,10 +2237,13 @@ async function useCloudRow(row){
   clearLoadRecoveryLock();
   clearCloudConflictState();
   state=checked.state;
+  var syncedIso=row.updated_at||new Date().toISOString();
   try{
     localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
-    writeLocalUpdatedAt(row.updated_at||new Date().toISOString());
+    persistStoredTemplates(state.savedTemplates);
+    writeLocalUpdatedAt(syncedIso,syncedIso);
   }catch(e){}
+  cloudPendingOfflineSave=false;
   nextId=1;
   state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
   editingId=null;
@@ -2253,6 +2271,12 @@ async function saveCloudNow(showComplete){
     }
     return false;
   }
+  if(navigator.onLine===false){
+    cloudPendingOfflineSave=true;
+    setCloudStatus("","オフライン（端末保存済み）","通信が戻るとクラウドへ自動同期します");
+    if(showComplete)toast("現在オフラインです。この端末には保存済みで、通信が戻ると同期します");
+    return false;
+  }
   if(cloudSaveInFlight)return false;
   cloudSaveInFlight=true;
   setCloudStatus("saving","クラウド保存中");
@@ -2264,15 +2288,21 @@ async function saveCloudNow(showComplete){
       updated_at:nowIso
     },{onConflict:"user_id"});
     if(result.error)throw result.error;
-    writeLocalUpdatedAt(nowIso);
+    cloudPendingOfflineSave=false;
+    writeLocalUpdatedAt(nowIso,nowIso);
     try{localStorage.setItem(MIGRATION_KEY,"cloud");}catch(e){}
     setCloudStatus("saved","クラウド保存済み");
     setMigrationStatus("クラウド保存を使用中");
     if(showComplete)toast("クラウドへ同期しました");
     return true;
   }catch(e){
-    reportCloudError("tournament save",e,"クラウド保存失敗");
-    toast("クラウド保存に失敗しました。ローカル保存は維持されています");
+    cloudPendingOfflineSave=true;
+    if(navigator.onLine===false){
+      setCloudStatus("","オフライン（端末保存済み）","通信が戻るとクラウドへ自動同期します");
+    }else{
+      reportCloudError("tournament save",e,"クラウド保存失敗");
+      toast("クラウド保存に失敗しました。ローカル保存は維持されています");
+    }
     return false;
   }finally{
     cloudSaveInFlight=false;
@@ -2282,6 +2312,11 @@ function scheduleCloudSave(){
   if(storageWriteBlocked)return;
   if(!cloudClient||!cloudUser)return;
   if(cloudConflictRow||cloudLoadInFlight)return;
+  cloudPendingOfflineSave=true;
+  if(navigator.onLine===false){
+    setCloudStatus("","オフライン（端末保存済み）","通信が戻るとクラウドへ自動同期します");
+    return;
+  }
   clearTimeout(cloudSaveTimer);
   cloudSaveTimer=setTimeout(function(){saveCloudNow(false);},900);
 }
@@ -3620,6 +3655,11 @@ async function loadCloudTournament(){
     setMigrationStatus("端末の壊れた保存データの確認待ちのため、クラウド同期を一時停止しています");
     return false;
   }
+  if(navigator.onLine===false){
+    setCloudStatus("","オフライン（端末保存中）","通信が戻るとクラウドと自動同期します");
+    setMigrationStatus("オフラインのため端末に保存しています（通信復帰後に自動同期）");
+    return false;
+  }
   if(cloudLoadInFlight)return false;
   cloudLoadInFlight=true;
   clearTimeout(cloudSaveTimer);
@@ -3632,7 +3672,15 @@ async function loadCloudTournament(){
     var localRaw=currentLocalState();
     if(row){
       if(localRaw && !statesEquivalent(localRaw,row.state)){
-        openCloudConflict(row);
+        var lastSynced=readLastCloudUpdatedAt();
+        var localUpd=readLocalUpdatedAt();
+        /* オフライン中にこの端末だけで進めた続き（クラウド側が前回同期時刻のまま変わっていない場合）は自動でクラウドへ反映し、
+           別端末からの更新がある場合だけ見比べ画面を出す */
+        if(lastSynced&&row.updated_at&&lastSynced===row.updated_at&&localUpd&&localUpd>row.updated_at){
+          await saveCloudNow(false);
+        }else{
+          openCloudConflict(row);
+        }
       }else{
         await useCloudRow(row);
       }
@@ -3651,8 +3699,12 @@ async function loadCloudTournament(){
   }catch(e){
     if(cloudUser&&cloudUser.id===targetUserId){
       checkedCloudUserId=null;
-      reportCloudError("tournament load",e,"クラウド読込失敗");
-      toast("クラウドデータの読み込みに失敗しました");
+      if(navigator.onLine===false){
+        setCloudStatus("","オフライン（端末保存中）","通信が戻るとクラウドと自動同期します");
+      }else{
+        reportCloudError("tournament load",e,"クラウド読込失敗");
+        toast("クラウドデータの読み込みに失敗しました");
+      }
     }
     return false;
   }finally{
@@ -3679,10 +3731,11 @@ function clearLocalAccountData(){
   /* 消したあとの初期状態をクラウドへ保存しないよう、先に利用者を外す */
   cloudUser=null;
   checkedCloudUserId=null;
+  cloudPendingOfflineSave=false;
   clearCloudConflictState();
   clearPasswordRecoveryState();
   clearAuthFormInputs(true);
-  [STORAGE_KEY,LOCAL_META_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY].forEach(function(key){
+  [STORAGE_KEY,LOCAL_META_KEY,HISTORY_KEY,MIGRATION_KEY,SYNC_KEY,TEMPLATES_KEY].forEach(function(key){
     try{localStorage.removeItem(key);}catch(e){}
   });
   try{
@@ -6724,6 +6777,7 @@ async function createChildEnvelope(payload){
     {name:"ECDSA",hash:"SHA-256"},childPrivateKey,envelopeSigningBytes(envelope)));
   return envelope;
 }
+var childSyncOffline=false;
 async function publishChildNow(){
   if(IS_CHILD||storageWriteBlocked||childPublishInFlight||!childPrivateKey||!syncEncryptionKey||!childSync.topicFingerprint)return;
   childPublishInFlight=true;
@@ -6736,16 +6790,33 @@ async function publishChildNow(){
         channel.close();
       }catch(channelError){console.warn("[DEALTH timer sync] BroadcastChannel publish failed",channelError);}
     }
+    if(navigator.onLine===false){
+      if(!childSyncOffline||childSyncError){
+        childSyncOffline=true;
+        childSyncError="";
+        renderChildShare();
+      }
+      return;
+    }
     if(!cloudClient&&!initCloudClient())throw new Error("Supabase同期リレーが設定されていません");
     var result=await cloudClient.functions.invoke("publish-timer-snapshot",{
       body:{room:childSync.room,pk:childSync.pubParam,envelope:envelope}
     });
     if(result.error)throw result.error;
     if(!result.data||result.data.published!==true)throw new Error("Supabaseへの同期送信を確認できません");
-    if(childSyncError){childSyncError="";renderChildShare();}
+    if(childSyncError||childSyncOffline){
+      childSyncError="";
+      childSyncOffline=false;
+      renderChildShare();
+    }
   }catch(e){
-    console.error("[DEALTH timer sync] Snapshot publish failed",e);
-    childSyncError=e&&e.message?e.message:"同期送信に失敗しました";
+    if(navigator.onLine===false){
+      childSyncOffline=true;
+      childSyncError="";
+    }else{
+      console.error("[DEALTH timer sync] Snapshot publish failed",e);
+      childSyncError=e&&e.message?e.message:"同期送信に失敗しました";
+    }
     renderChildShare();
   }finally{
     childPublishInFlight=false;
@@ -6775,7 +6846,11 @@ function renderChildShare(){
   link.textContent = url || "HTTP/HTTPSで公開したページのURLが必要です";
   var messages=[];
   if(childSync.needsReshare)messages.push("同期方式を安全化しました。以前の子タイマーURLは使用できません。新しいURLを再共有してください。以前のトピックに送信済みのデータは、この変更では削除されません。");
-  if(childSyncError)messages.push(childSyncError+"。Supabaseのpublish-timer-snapshot Edge Functionを確認してください。");
+  if(navigator.onLine===false||childSyncOffline){
+    messages.push("現在オフラインです。大会運営はこのまま続けられ、通信が戻ると別端末の子タイマー同期も自動で再開します。");
+  }else if(childSyncError){
+    messages.push(childSyncError+"。Supabaseのpublish-timer-snapshot Edge Functionを確認してください。");
+  }
   if(!url)messages.push("安全な同期設定の準備中、またはHTTPS/HTTPで公開したURLが必要です。");
   warning.hidden=!messages.length;
   warning.textContent=messages.join(" ");
@@ -7046,25 +7121,12 @@ async function initChildMode(){
     var archived=JSON.parse(localStorage.getItem("poker-child-archive-v3-"+childRoomCode)||"null");
     if(archived)await acceptChildEnvelope(archived);
   }catch(e){}
-  if(status&&!childState)status.textContent="接続中。親タイマーからの同期を待っています。";
-  var realtimeClient=createChildRealtimeClient();
-  if(realtimeClient){
-    var rtChannel=realtimeClient.channel(childViewerTopic,{
-      config:{broadcast:{self:false},private:false}
-    });
-    rtChannel.on("broadcast",{event:"snapshot"},function(message){
-      if(message&&message.payload)acceptChildEnvelope(message.payload);
-    }).subscribe(function(channelStatus){
-      if(!status)return;
-      if(channelStatus==="SUBSCRIBED"){
-        status.textContent=childState?"親タイマーと同期中":"接続中。親タイマーからの同期を待っています。";
-      }else if(channelStatus==="CHANNEL_ERROR"||channelStatus==="TIMED_OUT"||channelStatus==="CLOSED"){
-        status.textContent="再接続中（定期更新で復旧します）";
-      }
-    });
-  }else if(status&&!childState){
-    status.textContent="同期先（Supabase）が設定されていません";
+  if(status&&!childState){
+    status.textContent=navigator.onLine===false
+      ? "オフラインです。通信が戻ると親タイマーと同期します。"
+      : "接続中。親タイマーからの同期を待っています。";
   }
+  subscribeChildRealtimeChannel();
   try{
     if("BroadcastChannel" in window){
       var channel=new BroadcastChannel(childViewerTopic);
@@ -7099,6 +7161,44 @@ async function initChildMode(){
   });
 }
 
+var childRealtimeClient=null;
+var childRealtimeChannel=null;
+function subscribeChildRealtimeChannel(){
+  if(!IS_CHILD||!childViewerTopic)return;
+  var status=$("child-sync-status");
+  if(navigator.onLine===false){
+    if(status){
+      status.textContent=childState
+        ? "オフライン（最後の受信データを表示中・通信が戻ると同期を再開します）"
+        : "オフラインです。通信が戻ると親タイマーと同期します。";
+    }
+    return;
+  }
+  if(!childRealtimeClient)childRealtimeClient=createChildRealtimeClient();
+  if(!childRealtimeClient){
+    if(status&&!childState)status.textContent="同期先（Supabase）が設定されていません";
+    return;
+  }
+  if(childRealtimeChannel){
+    try{childRealtimeClient.removeChannel(childRealtimeChannel);}catch(e){}
+    childRealtimeChannel=null;
+  }
+  var rtChannel=childRealtimeClient.channel(childViewerTopic,{
+    config:{broadcast:{self:false},private:false}
+  });
+  childRealtimeChannel=rtChannel;
+  rtChannel.on("broadcast",{event:"snapshot"},function(message){
+    if(message&&message.payload)acceptChildEnvelope(message.payload);
+  }).subscribe(function(channelStatus){
+    if(!status)return;
+    if(channelStatus==="SUBSCRIBED"){
+      status.textContent=childState?"親タイマーと同期中":"接続中。親タイマーからの同期を待っています。";
+    }else if(channelStatus==="CHANNEL_ERROR"||channelStatus==="TIMED_OUT"||channelStatus==="CLOSED"){
+      status.textContent="再接続中（定期更新で復旧します）";
+    }
+  });
+}
+
 async function initParentSync(){
   try{
     await setupChildKeys();
@@ -7110,6 +7210,107 @@ async function initParentSync(){
     childSyncError=e&&e.message?e.message:"安全な同期設定を初期化できません";
     renderChildShare();
   }
+}
+
+var swRegistration=null;
+var pendingWaitingSw=null;
+var swReloadApproved=false;
+function showAppUpdateBanner(worker){
+  if(!worker||IS_CHILD)return;
+  pendingWaitingSw=worker;
+  var banner=$("app-update-banner");
+  if(banner)banner.hidden=false;
+}
+function trackInstallingWorker(worker){
+  if(!worker)return;
+  worker.addEventListener("statechange",function(){
+    if(worker.state==="installed"&&navigator.serviceWorker.controller){
+      showAppUpdateBanner(worker);
+    }
+  });
+}
+function initServiceWorkerAndConnectivity(){
+  if($("app-update-apply")){
+    $("app-update-apply").addEventListener("click",function(){
+      if(!pendingWaitingSw){
+        if(swRegistration&&swRegistration.waiting)pendingWaitingSw=swRegistration.waiting;
+      }
+      if(!pendingWaitingSw){
+        $("app-update-banner").hidden=true;
+        return;
+      }
+      swReloadApproved=true;
+      $("app-update-apply").disabled=true;
+      pendingWaitingSw.postMessage({type:"SKIP_WAITING"});
+    });
+  }
+  if($("app-update-dismiss")){
+    $("app-update-dismiss").addEventListener("click",function(){
+      $("app-update-banner").hidden=true;
+    });
+  }
+  if("serviceWorker" in navigator&&(location.protocol==="https:"||location.protocol==="http:")){
+    navigator.serviceWorker.addEventListener("controllerchange",function(){
+      /* 大会の途中で勝手にリロードしない。運営者が「今すぐ切り替える」を押したときだけ再読み込みする */
+      if(swReloadApproved){
+        swReloadApproved=false;
+        location.reload();
+      }
+    });
+    navigator.serviceWorker.register("./sw.js").then(function(reg){
+      swRegistration=reg;
+      if(reg.waiting&&navigator.serviceWorker.controller){
+        showAppUpdateBanner(reg.waiting);
+      }
+      if(reg.installing){
+        trackInstallingWorker(reg.installing);
+      }
+      reg.addEventListener("updatefound",function(){
+        trackInstallingWorker(reg.installing);
+      });
+    }).catch(function(err){
+      console.warn("[DEALTH SW] Service Worker registration skipped/failed",err);
+    });
+  }
+
+  window.addEventListener("offline",function(){
+    if(IS_CHILD){
+      var status=$("child-sync-status");
+      if(status){
+        status.textContent=childState
+          ? "オフライン（最後の受信データを表示中・通信が戻ると同期を再開します）"
+          : "オフラインです。通信が戻ると親タイマーと同期します。";
+      }
+      return;
+    }
+    childSyncOffline=true;
+    renderChildShare();
+    if(cloudUser&&!cloudConflictRow&&!storageWriteBlocked){
+      setCloudStatus("","オフライン（端末保存中）","通信が戻るとクラウド同期を再開します");
+    }
+  });
+
+  window.addEventListener("online",function(){
+    if(swRegistration){
+      try{swRegistration.update().catch(function(){});}catch(e){}
+    }
+    if(IS_CHILD){
+      subscribeChildRealtimeChannel();
+      return;
+    }
+    childSyncOffline=false;
+    renderChildShare();
+    publishChildNow();
+    if(cloudClient&&cloudUser&&!storageWriteBlocked&&!passwordRecoveryActive&&!cloudConflictRow){
+      if(checkedCloudUserId!==cloudUser.id){
+        loadCloudTournament();
+      }else if(cloudPendingOfflineSave||cloudStatusMode==="failed"){
+        saveCloudNow(false);
+      }else{
+        setCloudStatus("saved","クラウド保存済み");
+      }
+    }
+  });
 }
 
 if(IS_CHILD){
@@ -7136,6 +7337,7 @@ if(!IS_CHILD){
   initAppNavigation();
   initAccount();
 }
+initServiceWorkerAndConnectivity();
 </script>
 </body>
 </html>
