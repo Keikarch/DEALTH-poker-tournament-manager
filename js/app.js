@@ -394,7 +394,9 @@ function parseTournamentState(rawInput, options){
       endsAt: (typeof tSrc.endsAt === "number" && Number.isFinite(tSrc.endsAt)) ? tSrc.endsAt : null,
       remainMs: (typeof tSrc.remainMs === "number" && Number.isFinite(tSrc.remainMs)) ? tSrc.remainMs : null,
       appliedStructureId: typeof tSrc.appliedStructureId === "string" && tSrc.appliedStructureId ? tSrc.appliedStructureId : null,
-      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : ""
+      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : "",
+      scheduledStartAt: (typeof tSrc.scheduledStartAt === "number" && Number.isFinite(tSrc.scheduledStartAt) && tSrc.scheduledStartAt > 0) ? tSrc.scheduledStartAt : null,
+      autoStart: !!tSrc.autoStart
     };
 
     /* 保存済みストラクチャー: 1件ずつ検証して壊れた要素だけ除外 */
@@ -4005,7 +4007,8 @@ function timerDefaultState(){
     name: "例",
     stack: 300, addonChips: 300, addonUntil: 12, addons: 0,
     levels: timerPresetLevels(),
-    lv: 0, running: false, endsAt: null, remainMs: null
+    lv: 0, running: false, endsAt: null, remainMs: null,
+    scheduledStartAt: null, autoStart: false
   };
 }
 /* ストラクチャータブの生成結果 -> タイマーのレベル形式 */
@@ -4304,13 +4307,110 @@ function restoreStructureUndo(){
   toast("前のストラクチャー・レベル・残り時間に戻しました");
 }
 
-function updateMiniTimerBar(eff, L, isBreak, playNo, isPaused){
+/* 終了予定時刻・次のブレイク時刻・開始前カウントダウン計算 (#43, #44) */
+function fmtTimeOfDay(ms){
+  var d = new Date(ms);
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+function fmtDateTimeLabel(ms){
+  var d = new Date(ms);
+  return (d.getMonth() + 1) + "/" + d.getDate() + " " + fmtTimeOfDay(ms);
+}
+function formatDatetimeLocalValue(ms){
+  var d = new Date(ms);
+  return d.getFullYear() + "-" +
+    String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0") + "T" +
+    String(d.getHours()).padStart(2, "0") + ":" +
+    String(d.getMinutes()).padStart(2, "0");
+}
+function isBeforeTimerStart(t, eff){
+  if(!t || !t.levels || !t.levels.length || eff.finished) return false;
+  var dur0 = timerLevelDurMs(0);
+  return !t.running && eff.idx === 0 && (t.remainMs == null || t.remainMs >= dur0);
+}
+function computeTimerSchedule(now, eff){
+  var t = state.timer;
+  var levels = t.levels || [];
+  var rows = [];
+  if(!levels.length || eff.finished){
+    return { rows: rows, nextBreakAt: null, estEndAt: now, isBeforeStart: false, usesScheduledStart: false };
+  }
+  var isBeforeStart = isBeforeTimerStart(t, eff);
+  var usesScheduledStart = isBeforeStart && typeof t.scheduledStartAt === "number" &&
+    Number.isFinite(t.scheduledStartAt) && now < t.scheduledStartAt;
+  var cursor = usesScheduledStart ? t.scheduledStartAt : now;
+  var playNo = 0;
+  for(var p = 0; p < eff.idx; p++){
+    if(levels[p][4] !== 1) playNo++;
+  }
+  var nextBreakAt = null;
+  for(var i = eff.idx; i < levels.length; i++){
+    var lv = levels[i];
+    var isBrk = lv[4] === 1;
+    if(!isBrk) playNo++;
+    var durMs = (i === eff.idx && !usesScheduledStart) ? Math.max(0, eff.remainMs) : (Number(lv[0]) || 0) * 60000;
+    var startAt = cursor;
+    var endAt = cursor + durMs;
+    if(i > eff.idx && isBrk && nextBreakAt === null) nextBreakAt = startAt;
+    rows.push({
+      idx: i,
+      label: isBrk ? "BREAK" : "LV " + playNo,
+      isBreak: isBrk,
+      durMin: Number(lv[0]) || 0,
+      sb: lv[1],
+      bb: lv[2],
+      ante: lv[3],
+      startAt: startAt,
+      endAt: endAt,
+      isCurrent: i === eff.idx
+    });
+    cursor = endAt;
+  }
+  return {
+    rows: rows,
+    nextBreakAt: nextBreakAt,
+    estEndAt: cursor,
+    isBeforeStart: isBeforeStart,
+    usesScheduledStart: usesScheduledStart
+  };
+}
+var lastScheduleSig = "";
+function syncScheduledStartInputs(){
+  var inp = $("tm-start-at");
+  var autoChk = $("tm-auto-start");
+  var t = state.timer;
+  if(inp && document.activeElement !== inp){
+    var nextVal = (typeof t.scheduledStartAt === "number" && Number.isFinite(t.scheduledStartAt))
+      ? formatDatetimeLocalValue(t.scheduledStartAt) : "";
+    if(inp.value !== nextVal) inp.value = nextVal;
+  }
+  if(autoChk && document.activeElement !== autoChk){
+    autoChk.checked = !!t.autoStart;
+  }
+}
+
+function updateMiniTimerBar(eff, L, isBreak, playNo, isPaused, countdownMs){
   var lvEl = $("mini-timer-level");
   var stEl = $("mini-timer-state");
   var clkEl = $("mini-timer-clock");
   var blEl = $("mini-timer-blinds");
   var playEl = $("mini-timer-play");
   if(!lvEl || !clkEl || !blEl || !playEl) return;
+  if(countdownMs != null){
+    lvEl.textContent = "開始まで";
+    lvEl.classList.remove("is-break");
+    if(stEl){
+      stEl.textContent = state.timer.autoStart ? "自動開始" : "開始待ち";
+      stEl.hidden = false;
+    }
+    clkEl.textContent = fmtTimerClock(countdownMs);
+    blEl.textContent = L && L[4] !== 1 ? fmtTimerNum(L[1]) + " / " + fmtTimerNum(L[2]) : "—";
+    playEl.textContent = "▶";
+    playEl.setAttribute("aria-label", "タイマー開始");
+    playEl.classList.remove("is-running");
+    return;
+  }
   lvEl.textContent = eff.finished ? "FINISHED" : isBreak ? "BREAK" : "LEVEL " + playNo;
   lvEl.classList.toggle("is-break", !!isBreak && !eff.finished);
   if(stEl){
@@ -4339,6 +4439,34 @@ function renderTimer(){
   if(!t.levels.length) return;
   var now = Date.now();
   var eff = timerEffective(now);
+
+  /* 開始予定時刻の自動開始・カウントダウン判定 (#44) */
+  var countdownMs = null;
+  var startStatusMsg = "";
+  if(isBeforeTimerStart(t, eff) && typeof t.scheduledStartAt === "number" && Number.isFinite(t.scheduledStartAt)){
+    if(now < t.scheduledStartAt){
+      countdownMs = t.scheduledStartAt - now;
+      startStatusMsg = "開始予定: " + fmtDateTimeLabel(t.scheduledStartAt) +
+        (t.autoStart ? "（時刻になると自動で開始します）" : "（時刻になったら再生ボタンで開始）");
+    }else if(t.autoStart){
+      t.running = true;
+      t.endsAt = t.scheduledStartAt + timerLevelDurMs(0);
+      t.remainMs = null;
+      t.scheduledStartAt = null;
+      save();
+      eff = timerEffective(now);
+      if(!IS_CHILD) syncWakeLock(true);
+    }else{
+      startStatusMsg = "開始予定時刻（" + fmtDateTimeLabel(t.scheduledStartAt) + "）です。再生ボタンを押して開始してください。";
+    }
+  }
+  syncScheduledStartInputs();
+  var statusEl = $("tm-start-at-status");
+  if(statusEl){
+    statusEl.hidden = !startStatusMsg;
+    if(startStatusMsg) statusEl.textContent = startStatusMsg;
+  }
+
   var L = t.levels[eff.idx];
   var isBreak = L && L[4] === 1;
   var playNo = 0, playNumbers = [];
@@ -4350,13 +4478,14 @@ function renderTimer(){
     var browserTitle=tournamentTitle+" — DEALTH";
     if(document.title!==browserTitle)document.title=browserTitle;
   }
-  $("tm-level").textContent = eff.finished ? "FINISHED"
+  $("tm-level").textContent = countdownMs != null ? "開始まで"
+    : eff.finished ? "FINISHED"
     : isBreak ? "BREAK" : "LEVEL " + playNumbers[eff.idx];
   var dur = timerLevelDurMs(eff.idx);
   var isPaused = !t.running && !eff.finished && t.remainMs != null && t.remainMs < dur;
   $("tm-paused").hidden = !isPaused;
   var clockEl = $("tm-clock");
-  clockEl.textContent = fmtTimerClock(eff.remainMs);
+  clockEl.textContent = fmtTimerClock(countdownMs != null ? countdownMs : eff.remainMs);
 
   /* レベル切替・ブレイク開始／終了・最終レベル終了の点滅と通知音（手動移動時は鳴らさない） */
   if(eff.finished && !timerLastFinished && timerLastIdx !== -1){
@@ -4364,7 +4493,7 @@ function renderTimer(){
     if(t.running) playTimerSound("finish", false);
   }else if(timerLastIdx !== -1 && eff.idx !== timerLastIdx){
     clockEl.classList.remove("flash"); void clockEl.offsetWidth; clockEl.classList.add("flash");
-    if(eff.running){
+    if(t.running){
       playTimerSound(isBreak ? "break" : "level", false);
     }
     timerWarn1mPlayedIdx = -1;
@@ -4380,10 +4509,11 @@ function renderTimer(){
     var wantWake = !!eff.running;
     if(wantWake !== wakeLockWanted) syncWakeLock(wantWake);
   }
-  updateMiniTimerBar(eff, L, isBreak, playNumbers[eff.idx] || 1, isPaused);
+  updateMiniTimerBar(eff, L, isBreak, playNumbers[eff.idx] || 1, isPaused, countdownMs);
 
   $("tm-progress").style.width =
-    (dur > 0 ? Math.max(0, Math.min(100, 100*(1 - eff.remainMs/dur))) : 100) + "%";
+    (countdownMs != null ? "0%" :
+      (dur > 0 ? Math.max(0, Math.min(100, 100*(1 - eff.remainMs/dur))) : 100) + "%");
 
   if(isBreak || eff.finished){
     $("tm-blinds").textContent = "—";
@@ -4403,7 +4533,64 @@ function renderTimer(){
   /* カウンターは参加者データ連動。REBUYでENTRIES（分母）が増える */
   var ent = entriesCount(), bust = bustsCount(), remain = alivePlayers().length;
   var nb = timerNextBreakMs(now);
+  var sched = computeTimerSchedule(now, eff);
   $("tm-next-break").textContent = nb == null ? "—" : fmtTimerClock(nb);
+  var nbAtEl = $("tm-next-break-at");
+  if(nbAtEl){
+    if(eff.finished || nb == null){
+      nbAtEl.textContent = "";
+    }else if(isBreak){
+      nbAtEl.textContent = "ブレイク中";
+    }else if(sched.nextBreakAt != null){
+      nbAtEl.textContent = "予定 " + fmtTimeOfDay(sched.nextBreakAt);
+    }else{
+      nbAtEl.textContent = "";
+    }
+  }
+  var estEndEl = $("tm-est-end");
+  var estEndNoteEl = $("tm-est-end-note");
+  if(estEndEl){
+    estEndEl.textContent = eff.finished ? "終了" : fmtTimeOfDay(sched.estEndAt);
+  }
+  if(estEndNoteEl){
+    if(eff.finished){
+      estEndNoteEl.textContent = "";
+    }else if(sched.isBeforeStart && !sched.usesScheduledStart){
+      estEndNoteEl.textContent = "予定（今すぐ開始した場合）";
+    }else{
+      estEndNoteEl.textContent = "予定";
+    }
+  }
+  var schedListEl = $("tm-schedule-list");
+  var schedNoteEl = $("tm-schedule-note");
+  if(schedListEl){
+    var sig = eff.finished ? "fin" : sched.rows.map(function(r){
+      return r.idx + ":" + fmtTimeOfDay(r.startAt) + ":" + r.durMin + ":" + r.sb + "/" + r.bb + "/" + r.ante;
+    }).join("|");
+    if(sig !== lastScheduleSig){
+      lastScheduleSig = sig;
+      if(schedNoteEl){
+        schedNoteEl.textContent = eff.finished ? "すべてのレベルが終了しました。"
+          : (sched.isBeforeStart && !sched.usesScheduledStart
+              ? "今すぐ開始した場合の予定時刻です（最終レベル終了予定 " + fmtTimeOfDay(sched.estEndAt) + "）。"
+              : "現在の残り時間から計算した予定時刻です（最終レベル終了予定 " + fmtTimeOfDay(sched.estEndAt) + "）。");
+      }
+      if(eff.finished || !sched.rows.length){
+        schedListEl.innerHTML = "";
+      }else{
+        var sh = '<table class="tm-schedule-table"><thead><tr><th>時刻</th><th>レベル</th><th>ブラインド (BB Ante)</th><th>時間</th></tr></thead><tbody>';
+        sched.rows.forEach(function(r){
+          sh += '<tr class="' + (r.isCurrent ? 'is-current ' : '') + (r.isBreak ? 'is-break' : '') + '">' +
+            '<td>' + fmtTimeOfDay(r.startAt) + '</td>' +
+            '<td>' + esc(r.label) + '</td>' +
+            '<td>' + (r.isBreak ? "ブレイク" : esc(fmtTimerNum(r.sb) + " / " + fmtTimerNum(r.bb) + (Number(r.ante) ? " (" + fmtTimerNum(r.ante) + ")" : ""))) + '</td>' +
+            '<td>' + r.durMin + '分</td></tr>';
+        });
+        sh += '</tbody></table>';
+        schedListEl.innerHTML = sh;
+      }
+    }
+  }
   $("tm-players").textContent = remain;
   $("tm-players-sub").textContent = "/ " + ent;
   var addonTotal = addonsCount();
@@ -4471,6 +4658,7 @@ function toggleTimerPlay(){
     t.running = true;
     t.endsAt = Date.now() + remain;
     t.remainMs = null;
+    t.scheduledStartAt = null;
   }
   save(); renderTimer();
   syncWakeLock(!!t.running);
@@ -4480,6 +4668,7 @@ function timerGoto(idx, autoStart){
   idx = Math.max(0, Math.min(t.levels.length - 1, idx));
   t.lv = idx;
   t.remainMs = timerLevelDurMs(idx);
+  if(idx > 0 || autoStart || t.running) t.scheduledStartAt = null;
   if(autoStart || t.running){
     t.running = true;
     t.endsAt = Date.now() + t.remainMs;
@@ -5546,6 +5735,36 @@ if($("tm-set-time"))$("tm-set-time").addEventListener("keydown", function(e){
 if($("tm-fullscreen-btn"))$("tm-fullscreen-btn").addEventListener("click", function(){
   toggleBoardFullscreen($("tm-board"));
 });
+if($("tm-start-at-apply"))$("tm-start-at-apply").addEventListener("click", function(){
+  var inp = $("tm-start-at");
+  if(!inp || !inp.value){
+    toast("開始予定時刻を入力してください");
+    return;
+  }
+  var ms = new Date(inp.value).getTime();
+  if(!Number.isFinite(ms)){
+    toast("開始予定時刻の形式を確認してください");
+    return;
+  }
+  if(state.timer.running){
+    toast("タイマー進行中は開始予定時刻を設定できません。停止してリセットしてから設定してください");
+    return;
+  }
+  state.timer.scheduledStartAt = ms;
+  state.timer.autoStart = !!($("tm-auto-start") && $("tm-auto-start").checked);
+  save(); renderTimer();
+  toast("開始予定時刻を " + fmtDateTimeLabel(ms) + " に設定しました");
+});
+if($("tm-start-at-clear"))$("tm-start-at-clear").addEventListener("click", function(){
+  state.timer.scheduledStartAt = null;
+  if($("tm-start-at")) $("tm-start-at").value = "";
+  save(); renderTimer();
+  toast("開始予定時刻を解除しました");
+});
+if($("tm-auto-start"))$("tm-auto-start").addEventListener("change", function(){
+  state.timer.autoStart = !!this.checked;
+  save(); renderTimer();
+});
 $("tm-next-btn").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx + 1, false);
 });
@@ -6115,7 +6334,9 @@ function childSnapshot(){
       name:tournamentName,
       stack:state.timer.stack, addonChips:state.timer.addonChips,
       levels:state.timer.levels, lv:state.timer.lv, running:state.timer.running,
-      endsAt:state.timer.endsAt, remainMs:state.timer.remainMs
+      endsAt:state.timer.endsAt, remainMs:state.timer.remainMs,
+      scheduledStartAt:(typeof state.timer.scheduledStartAt==="number"&&Number.isFinite(state.timer.scheduledStartAt))
+        ? state.timer.scheduledStartAt : null
     },
     entries:entriesCount(),
     busts:bustsCount(),
@@ -6314,13 +6535,19 @@ function childEffective(s, now){
 function childDisplayName(p){return p.name&&p.name.trim()?p.name.trim():String(p.no);}
 function renderChild(){
   if(!childState) return;
-  var s=childState, t=s.timer, eff=childEffective(s,Date.now()), L=t.levels[eff.idx], isBreak=L&&L[4]===1;
+  var childNow=Date.now();
+  var s=childState, t=s.timer, eff=childEffective(s,childNow), L=t.levels[eff.idx], isBreak=L&&L[4]===1;
+  var childDur0=(Number(t.levels[0]&&t.levels[0][0])||0)*60000;
+  var childCountdownMs=(!t.running&&!eff.finished&&eff.idx===0&&
+    (t.remainMs==null||t.remainMs>=childDur0)&&
+    typeof t.scheduledStartAt==="number"&&Number.isFinite(t.scheduledStartAt)&&
+    childNow<t.scheduledStartAt) ? (t.scheduledStartAt-childNow) : null;
   $("child-title").textContent=s.tournamentName||t.name||"—";
   var pn=0, numbers=[];
   t.levels.forEach(function(l,i){if(l[4]!==1){pn++;}numbers[i]=pn;});
-  $("child-level").textContent=eff.finished?"FINISHED":isBreak?"BREAK":"LEVEL "+numbers[eff.idx];
+  $("child-level").textContent=childCountdownMs!=null?"開始まで":eff.finished?"FINISHED":isBreak?"BREAK":"LEVEL "+numbers[eff.idx];
   var childClockEl=$("child-clock");
-  childClockEl.textContent=fmtTimerClock(eff.remainMs);
+  childClockEl.textContent=fmtTimerClock(childCountdownMs!=null?childCountdownMs:eff.remainMs);
   if(eff.finished&&!childTimerLastFinished&&childTimerLastIdx!==-1){
     childClockEl.classList.remove("flash");void childClockEl.offsetWidth;childClockEl.classList.add("flash");
     if(t.running)playTimerSound("finish",true);
@@ -6331,7 +6558,7 @@ function renderChild(){
   childTimerLastIdx=eff.idx;
   childTimerLastFinished=!!eff.finished;
   var dur=(Number(L[0])||0)*60000;
-  $("child-progress").style.width=dur>0?Math.max(0,Math.min(100,100*(1-eff.remainMs/dur)))+"%":"100%";
+  $("child-progress").style.width=childCountdownMs!=null?"0%":(dur>0?Math.max(0,Math.min(100,100*(1-eff.remainMs/dur)))+"%":"100%");
   $("child-blinds").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[1])+" / "+fmtTimerNum(L[2]);
   $("child-ante").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[3]);
   if($("child-next")){
@@ -6439,7 +6666,8 @@ function validSnapshot(s){
       !Array.isArray(t.levels)||t.levels.length<1||t.levels.length>500||
       !Number.isInteger(t.lv)||t.lv<0||t.lv>=t.levels.length||typeof t.running!=="boolean"||
       !(t.endsAt===null||Number.isFinite(t.endsAt))||
-      !(t.remainMs===null||Number.isFinite(t.remainMs)))return false;
+      !(t.remainMs===null||Number.isFinite(t.remainMs))||
+      !(t.scheduledStartAt===undefined||t.scheduledStartAt===null||Number.isFinite(t.scheduledStartAt)))return false;
   for(var li=0;li<t.levels.length;li++){
     var level=t.levels[li];
     if(!Array.isArray(level)||level.length!==5||

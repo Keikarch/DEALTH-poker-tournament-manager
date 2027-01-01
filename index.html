@@ -490,7 +490,8 @@
           </div>
         </div>
         <div class="tm-right">
-          <div class="tm-stat"><div class="tm-label">NEXT BREAK</div><div class="val" id="tm-next-break">—</div></div>
+          <div class="tm-stat"><div class="tm-label">NEXT BREAK</div><div class="val" id="tm-next-break">—</div><div class="tm-sub" id="tm-next-break-at"></div></div>
+          <div class="tm-stat"><div class="tm-label">EST. END</div><div class="val" id="tm-est-end">—</div><div class="tm-sub" id="tm-est-end-note"></div></div>
           <div class="tm-stat"><div class="tm-label">PLAYERS</div><div class="val"><span id="tm-players">—</span> <small id="tm-players-sub"></small></div></div>
           <div class="tm-stat"><div class="tm-label">AVG STACK</div><div class="val" id="tm-avg">—</div></div>
           <div class="tm-pair">
@@ -531,6 +532,18 @@
       </div>
       <div class="tm-options mt">
         <div class="tm-opt-row">
+          <label for="tm-start-at" class="tm-vol-label" style="min-width:auto">開始予定時刻</label>
+          <input id="tm-start-at" type="datetime-local" style="flex:1 1 180px;min-height:38px" />
+          <label class="tm-check"><input type="checkbox" id="tm-auto-start" />時刻になったら自動開始</label>
+        </div>
+        <div class="row">
+          <button type="button" class="mini" id="tm-start-at-apply">開始時刻を設定</button>
+          <button type="button" class="mini ghost" id="tm-start-at-clear">解除</button>
+        </div>
+        <p class="hint" id="tm-start-at-status" hidden></p>
+      </div>
+      <div class="tm-options mt">
+        <div class="tm-opt-row">
           <label class="tm-check"><input type="checkbox" id="tm-sound-enabled" />通知音（レベル切替・ブレイク・終了）</label>
           <label class="tm-check"><input type="checkbox" id="tm-sound-warn1m" />残り1分の予告音</label>
         </div>
@@ -555,6 +568,11 @@
       <div class="row mt">
         <button id="tm-edit-structure">ストラクチャータブで編集・保存</button>
       </div>
+      <details class="bulk mt" id="tm-schedule-details">
+        <summary>レベルごとの開始予定時刻を表示</summary>
+        <p class="hint" id="tm-schedule-note" style="margin:6px 0"></p>
+        <div id="tm-schedule-list"></div>
+      </details>
       <div class="conflict-banner mt" id="tm-structure-undo-banner" role="status" hidden>
         <span id="tm-structure-undo-text">ストラクチャーを切り替えました。</span>
         <div class="row" style="flex:none">
