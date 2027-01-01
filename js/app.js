@@ -5904,6 +5904,58 @@ if($("tm-auto-start"))$("tm-auto-start").addEventListener("change", function(){
   state.timer.autoStart = !!this.checked;
   save(); renderTimer();
 });
+/* タイマー用キーボードショートカット (#69) */
+document.addEventListener("keydown", function(e){
+  var modal = $("timer-confirm-modal");
+  var modalOpen = !!(modal && !modal.hidden);
+  if(e.key === "Escape"){
+    if(modalOpen){
+      e.preventDefault();
+      var onCancel = timerConfirmHandlers && timerConfirmHandlers.onCancel;
+      closeTimerConfirm();
+      if(typeof onCancel === "function") onCancel();
+      return;
+    }
+    var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+    if(nativeFs || activeFallbackFsBoard){
+      e.preventDefault();
+      exitBoardFullscreen();
+    }
+    return;
+  }
+  if(modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+  var target = e.target;
+  var tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+  if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)){
+    return;
+  }
+  if(e.key === "f" || e.key === "F"){
+    e.preventDefault();
+    toggleBoardFullscreen(IS_CHILD ? $("child-board") : $("tm-board"));
+    return;
+  }
+  if(IS_CHILD) return;
+  if(tag === "BUTTON" || tag === "A") return;
+  if(e.key === " " || e.code === "Space"){
+    e.preventDefault();
+    toggleTimerPlay();
+    return;
+  }
+  if(e.key === "ArrowLeft" || e.key === "ArrowRight"){
+    e.preventDefault();
+    var eff = timerEffective(Date.now());
+    var delta = e.key === "ArrowLeft" ? -1 : 1;
+    var nextIdx = Math.max(0, Math.min(state.timer.levels.length - 1, eff.idx + delta));
+    if(nextIdx === eff.idx) return;
+    var nextLabel = formatTimerLevelLabel(state.timer.levels, nextIdx);
+    openTimerConfirm({
+      title: delta < 0 ? "前のレベルに戻りますか？" : "次のレベルへ進みますか？",
+      body: formatTimerLevelLabel(state.timer.levels, eff.idx) + " から " + nextLabel + " へ移動します。",
+      okLabel: delta < 0 ? "前のレベルへ" : "次のレベルへ",
+      onOk: function(){ timerGoto(nextIdx, false); }
+    });
+  }
+});
 $("tm-next-btn").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx + 1, false);
 });
