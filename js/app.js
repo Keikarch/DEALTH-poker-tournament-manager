@@ -5324,7 +5324,7 @@ function subscribeChildRealtimeChannel(){
     childRealtimeChannel=null;
   }
   var rtChannel=childRealtimeClient.channel(childViewerTopic,{
-    config:{broadcast:{self:false},private:false}
+    config:{broadcast:{self:false},private:true}
   });
   childRealtimeChannel=rtChannel;
   rtChannel.on("broadcast",{event:"snapshot"},function(message){
