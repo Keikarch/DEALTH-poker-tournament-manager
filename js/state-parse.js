@@ -3,8 +3,9 @@ import {isPlainObject, wholeNumber} from "./util.js?v=3";
 import {defaultState} from "./state.js?v=3";
 import {salvageTemplateList} from "./template-store.js?v=3";
 import {
-  cloneLevels, defaultGenParams, editorFromSaved, newStructureId, normalizeLevels,
-  structureLevelsToTimer, timerDefaultState, timerPresetLevels, uniqueStructureName
+  cloneChips, cloneLevels, defaultGenParams, editorFromSaved, newStructureId, normalizeChips,
+  normalizeLevels, structureLevelsToTimer, timerDefaultState, timerPresetLevels,
+  uniqueStructureName
 } from "./app.js?v=3";
 
 function normalizePlayerIds(players){
@@ -68,7 +69,9 @@ export function normalizeGenObject(rawGen){
     targetHours: Number(rawGen.targetHours) > 0 ? Number(rawGen.targetHours) : base.targetHours,
     breakEvery: Number(rawGen.breakEvery) >= 1 ? Number(rawGen.breakEvery) : base.breakEvery,
     breakMin: rawGen.breakMin != null && Number.isFinite(Number(rawGen.breakMin)) && Number(rawGen.breakMin) >= 0
-      ? Number(rawGen.breakMin) : base.breakMin
+      ? Number(rawGen.breakMin) : base.breakMin,
+    startBB: Number(rawGen.startBB) >= 10 ? Math.min(1000, Math.round(Number(rawGen.startBB))) : base.startBB,
+    minChip: Number(rawGen.minChip) >= 1 ? Math.round(Number(rawGen.minChip)) : base.minChip
   };
 }
 /* 参加者・席・ストラクチャー・レベルを1件ずつ確かめ、壊れた項目だけを除いて復元する */
@@ -240,7 +243,10 @@ export function parseTournamentState(rawInput, options){
       endsAt: (typeof tSrc.endsAt === "number" && Number.isFinite(tSrc.endsAt)) ? tSrc.endsAt : null,
       remainMs: (typeof tSrc.remainMs === "number" && Number.isFinite(tSrc.remainMs)) ? tSrc.remainMs : null,
       appliedStructureId: typeof tSrc.appliedStructureId === "string" && tSrc.appliedStructureId ? tSrc.appliedStructureId : null,
-      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : ""
+      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : "",
+      scheduledStartAt: (typeof tSrc.scheduledStartAt === "number" && Number.isFinite(tSrc.scheduledStartAt) && tSrc.scheduledStartAt > 0) ? tSrc.scheduledStartAt : null,
+      autoStart: !!tSrc.autoStart,
+      chips: normalizeChips(tSrc.chips)
     };
 
     /* 保存済みストラクチャー: 1件ずつ検証して壊れた要素だけ除外 */
@@ -270,6 +276,7 @@ export function parseTournamentState(rawInput, options){
           addonChips: wholeNumber(sv.addonChips, 0, 0),
           addonUntil: wholeNumber(sv.addonUntil, 0, 0),
           gen: normalizeGenObject(sv.gen),
+          chips: normalizeChips(sv.chips),
           levels: svLevels
         });
       });
@@ -283,6 +290,7 @@ export function parseTournamentState(rawInput, options){
         addonChips: parsed.timer.addonChips || 0,
         addonUntil: parsed.timer.addonUntil || 0,
         gen: genFromLegacy,
+        chips: cloneChips(parsed.timer.chips),
         levels: cloneLevels(parsed.timer.levels)
       };
       cleanSaved = [appliedSaved];
@@ -367,8 +375,11 @@ export function parseTournamentState(rawInput, options){
               levelMin: edGen.levelMin,
               targetHours: edGen.targetHours,
               breakEvery: edGen.breakEvery,
-              breakMin: edGen.breakMin
+              breakMin: edGen.breakMin,
+              startBB: edGen.startBB || 150,
+              minChip: edGen.minChip || 1
             },
+            chips: normalizeChips(rawEd.chips),
             levels: edLevels
           };
         }
