@@ -2,9 +2,9 @@
 
 /* バージョンを上げると新しいキャッシュが作られ、運営画面に「新しい版に切り替え」バナーが出る。
    進行中の大会の途中で勝手にリロードしないよう、installでは skipWaiting() を呼ばない。 */
-/* css/・js/・index.html のどれかを変えたら、この番号と index.html の ?v= を同じ値に上げる。
-   ?v= を付けるのは、CDNに残った古いファイルと新しい index.html が混ざるのを防ぐため。 */
-var ASSET_VERSION = "2";
+/* css/・js/・index.html のどれかを変えたら、python tools/bump_version.py で番号を上げる
+   （index.html と js/ の ?v= も一緒に変わる）。?v= を付けるのは、CDNに残った古いファイルと新しい index.html が混ざるのを防ぐため。 */
+var ASSET_VERSION = "3";
 var CACHE_VERSION = "dealth-shell-v" + ASSET_VERSION;
 var FONT_CACHE = "dealth-fonts-v1";
 
@@ -14,6 +14,13 @@ var PRECACHE_PATHS = [
   "./css/app.css?v=" + ASSET_VERSION,
   "./js/https-redirect.js?v=" + ASSET_VERSION,
   "./js/app.js?v=" + ASSET_VERSION,
+  "./js/main.js?v=" + ASSET_VERSION,
+  "./js/payout.js?v=" + ASSET_VERSION,
+  "./js/state-parse.js?v=" + ASSET_VERSION,
+  "./js/state.js?v=" + ASSET_VERSION,
+  "./js/template-store.js?v=" + ASSET_VERSION,
+  "./js/tournament.js?v=" + ASSET_VERSION,
+  "./js/util.js?v=" + ASSET_VERSION,
   "./privacy.html",
   "./terms.html",
   "./manifest.webmanifest",
