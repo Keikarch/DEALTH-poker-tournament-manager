@@ -1,6 +1,6 @@
 /* 大会のテンプレートの読み書き */
-import {isPlainObject, wholeNumber} from "./util.js?v=3";
-import {normalizeGenObject, salvageTimerLevels} from "./state-parse.js?v=3";
+import {isPlainObject, wholeNumber} from "./util.js?v=4";
+import {normalizeGenObject, salvageTimerLevels} from "./state-parse.js?v=4";
 
 export var TEMPLATES_KEY = "dealth-tournament-templates-v1";
 export function newTemplateId(list){

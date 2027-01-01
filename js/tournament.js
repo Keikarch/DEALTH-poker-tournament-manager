@@ -1,7 +1,7 @@
 /* 参加者数・順位・大会名などの集計 */
-import {state} from "./state.js?v=3";
-import {refreshPayoutPercents} from "./payout.js?v=3";
-import {timerEffective} from "./app.js?v=3";
+import {state} from "./state.js?v=4";
+import {refreshPayoutPercents} from "./payout.js?v=4";
+import {timerEffective} from "./app.js?v=4";
 
 export function structureNameOfState(targetState){
   var st=targetState||state;
