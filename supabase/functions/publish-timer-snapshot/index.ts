@@ -242,6 +242,10 @@ Deno.serve(async (request) => {
       },
     );
     if (!response.ok) {
+      console.error(
+        "[DEALTH timer sync] Supabase Realtime broadcast failed",
+        response.status,
+      );
       return jsonResponse(502, { error: "Supabase Realtime rejected the snapshot" });
     }
     if (lastPublishedAt.size > 10000) lastPublishedAt.clear();
