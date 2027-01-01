@@ -433,4 +433,47 @@
   }
   .tm-modal h2{margin:0 0 10px;font-size:17px;letter-spacing:.04em}
   .tm-modal p{margin:0 0 14px;font-size:14px;line-height:1.6;color:var(--ink)}
+  /* ---- 常時表示ミニタイマーバー (#41) ---- */
+  .mini-timer{
+    display:flex;align-items:stretch;margin:-6px 0 12px;
+    background:#0b0b0b;border:1px solid var(--line-soft)!important;
+  }
+  .mini-timer-info{
+    flex:1;min-width:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:8px 12px;min-height:46px;background:transparent;color:var(--ink);
+    text-align:left;cursor:pointer;font-family:var(--sans);
+  }
+  .mini-timer-info:hover{background:#181818}
+  .mini-timer-lv{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--dim);white-space:nowrap}
+  .mini-timer-lv.is-break{background:#fff;color:#000;padding:1px 6px}
+  .mini-timer-state{font-size:10px;font-weight:700;letter-spacing:.08em;background:#333;color:#fff;padding:1px 6px;white-space:nowrap}
+  .mini-timer-state[hidden]{display:none}
+  .mini-timer-clock{font-family:var(--mono);font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
+  .mini-timer-blinds{font-family:var(--mono);font-size:13px;color:var(--dim);white-space:nowrap;margin-left:auto}
+  .mini-timer-play{
+    flex:none;width:54px;min-height:46px;background:#1e1e1e;color:#fff;
+    border-left:1px solid var(--line-soft)!important;font-size:17px;
+    display:grid;place-items:center;padding:0;
+  }
+  .mini-timer-play.is-running{background:#fff;color:#000}
+  @media (max-width:440px){
+    .mini-timer-info{gap:6px;padding:7px 9px}
+    .mini-timer-clock{font-size:18px}
+    .mini-timer-blinds{font-size:12px;margin-left:0}
+    .mini-timer-play{width:48px}
+  }
+  /* ---- 通知音・常時点灯設定 (#10, #13) ---- */
+  .tm-options{border-top:1px solid #2e2e2e;padding-top:12px}
+  .tm-opt-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+  .tm-opt-row:last-child{margin-bottom:0}
+  .tm-check{
+    display:inline-flex;align-items:center;gap:8px;margin:0;
+    font-size:13px;color:var(--ink);letter-spacing:0;cursor:pointer;min-height:36px;
+  }
+  .tm-check input[type="checkbox"]{
+    width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:#fff;cursor:pointer;
+  }
+  .tm-vol-label{font-size:12px;color:var(--dim);margin:0;white-space:nowrap;min-width:66px}
+  .tm-opt-row input[type="range"]{flex:1 1 120px;min-height:28px;padding:0;accent-color:#fff;background:transparent}
+  .tm-options-card{padding:10px 14px}
   @media (prefers-reduced-motion:reduce){*{transition:none !important}}

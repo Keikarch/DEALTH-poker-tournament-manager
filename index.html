@@ -379,6 +379,15 @@
     <div class="stat"><b id="st-tables">0</b><span>テーブル</span></div>
     <div class="stat"><b id="st-empty-seats">0</b><span>空き席</span></div>
   </div>
+  <div class="mini-timer" id="mini-timer" aria-label="現在のタイマー">
+    <button type="button" class="mini-timer-info" id="mini-timer-open" title="タイマータブを開く">
+      <span class="mini-timer-lv" id="mini-timer-level">LEVEL 1</span>
+      <span class="mini-timer-state" id="mini-timer-state" hidden>停止中</span>
+      <span class="mini-timer-clock" id="mini-timer-clock">--:--</span>
+      <span class="mini-timer-blinds" id="mini-timer-blinds">—</span>
+    </button>
+    <button type="button" class="mini-timer-play" id="mini-timer-play" aria-label="タイマー開始">▶</button>
+  </div>
 
   <nav class="tabs" role="tablist" aria-label="運営メニュー">
     <button role="tab" data-tab="players" aria-controls="panel-players" aria-selected="true">参加者</button>
@@ -510,6 +519,19 @@
         <div class="tm-counter"><div class="c-label">ENTRIES</div><div class="c-val" id="tm-cnt-entries">0</div></div>
         <div class="tm-counter"><div class="c-label">BUSTS</div><div class="c-val" id="tm-cnt-busts">0</div></div>
         <div class="tm-counter"><div class="c-label">ADD-ON</div><div class="c-val" id="tm-cnt-addons">0</div></div>
+      </div>
+      <div class="tm-options mt">
+        <div class="tm-opt-row">
+          <label class="tm-check"><input type="checkbox" id="tm-sound-enabled" />通知音（レベル切替・ブレイク・終了）</label>
+          <label class="tm-check"><input type="checkbox" id="tm-sound-warn1m" />残り1分の予告音</label>
+        </div>
+        <div class="tm-opt-row">
+          <label for="tm-sound-volume" class="tm-vol-label">音量 <span id="tm-sound-volume-val">70%</span></label>
+          <input type="range" id="tm-sound-volume" min="0" max="100" step="5" value="70" />
+          <button type="button" class="mini" id="tm-sound-test">テスト再生</button>
+        </div>
+        <p class="hint" id="tm-sound-blocked-note" hidden>ブラウザの制限で音を自動再生できません。「開始」または「テスト再生」を押して有効にしてください。</p>
+        <p class="hint" id="tm-wakelock-note" hidden></p>
       </div>
     </div>
 
@@ -732,6 +754,14 @@
         <div class="tm-stat"><div class="tm-label">AVG STACK</div><div class="val" id="child-avg">—</div></div>
       </div>
     </div>
+  </div>
+  <div class="viewer-card tm-options-card">
+    <div class="tm-opt-row">
+      <label class="tm-check"><input type="checkbox" id="child-sound-toggle" />この端末で通知音を鳴らす</label>
+      <label class="tm-check"><input type="checkbox" id="child-wakelock-toggle" />画面を消さない（常時点灯）</label>
+    </div>
+    <p class="hint" id="child-sound-blocked-note" hidden>ブラウザの制限で音を自動再生できません。チェックを入れ直して有効にしてください。</p>
+    <p class="hint" id="child-wakelock-note" hidden></p>
   </div>
 
   <div class="viewer-card">

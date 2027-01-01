@@ -4020,6 +4020,155 @@ function fmtTimerClock(ms){
 }
 function fmtTimerNum(n){ return Number(n||0).toLocaleString("en-US"); }
 
+/* ---- 通知音エンジン (#10) ---- */
+var SOUND_SETTINGS_KEY = "dealth-sound-settings-v1";
+var CHILD_SOUND_KEY = "dealth-child-sound-v1";
+var CHILD_WAKELOCK_KEY = "dealth-child-wakelock-v1";
+var tmAudioCtx = null;
+var timerLastFinished = false;
+var timerWarn1mPlayedIdx = -1;
+var childTimerLastFinished = false;
+
+function readSoundSettings(){
+  var def = {enabled: true, volume: 0.7, warn1m: true};
+  try{
+    var raw = JSON.parse(localStorage.getItem(SOUND_SETTINGS_KEY) || "null");
+    if(!isPlainObject(raw)) return def;
+    return {
+      enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+      volume: (typeof raw.volume === "number" && Number.isFinite(raw.volume))
+        ? Math.min(1, Math.max(0, raw.volume)) : 0.7,
+      warn1m: typeof raw.warn1m === "boolean" ? raw.warn1m : true
+    };
+  }catch(e){ return def; }
+}
+function saveSoundSettings(s){
+  try{ localStorage.setItem(SOUND_SETTINGS_KEY, JSON.stringify(s)); }catch(e){}
+}
+function readChildSoundEnabled(){
+  try{ return localStorage.getItem(CHILD_SOUND_KEY) === "1"; }catch(e){ return false; }
+}
+function saveChildSoundEnabled(on){
+  try{ localStorage.setItem(CHILD_SOUND_KEY, on ? "1" : "0"); }catch(e){}
+}
+function readChildWakeLockEnabled(){
+  try{ return localStorage.getItem(CHILD_WAKELOCK_KEY) === "1"; }catch(e){ return false; }
+}
+function saveChildWakeLockEnabled(on){
+  try{ localStorage.setItem(CHILD_WAKELOCK_KEY, on ? "1" : "0"); }catch(e){}
+}
+function setSoundBlockedHint(blocked){
+  var el = IS_CHILD ? $("child-sound-blocked-note") : $("tm-sound-blocked-note");
+  if(el) el.hidden = !blocked;
+}
+function unlockTimerAudio(){
+  try{
+    if(navigator.audioSession && "type" in navigator.audioSession){
+      navigator.audioSession.type = "playback";
+    }
+  }catch(e){}
+  try{
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return false;
+    if(!tmAudioCtx) tmAudioCtx = new AC();
+    if(tmAudioCtx.state === "suspended"){
+      tmAudioCtx.resume().then(function(){
+        setSoundBlockedHint(false);
+      }).catch(function(){});
+    }else{
+      setSoundBlockedHint(false);
+    }
+    return true;
+  }catch(e){ return false; }
+}
+function playTimerSound(kind, isChild){
+  var vol = 0.7;
+  if(isChild){
+    if(!readChildSoundEnabled()) return;
+  }else{
+    var s = readSoundSettings();
+    if(!s.enabled) return;
+    vol = s.volume;
+  }
+  if(vol <= 0) return;
+  if(!unlockTimerAudio() || !tmAudioCtx || tmAudioCtx.state === "suspended"){
+    setSoundBlockedHint(true);
+    return;
+  }
+  setSoundBlockedHint(false);
+  var now = tmAudioCtx.currentTime;
+  var tones = kind === "warn1m" ? [[880, 0, 0.14]]
+    : kind === "break" ? [[660, 0, 0.18], [523, 0.22, 0.28]]
+    : kind === "finish" ? [[523, 0, 0.2], [659, 0.2, 0.2], [784, 0.4, 0.45]]
+    : [[587, 0, 0.16], [880, 0.18, 0.34]];
+  tones.forEach(function(spec){
+    var osc = tmAudioCtx.createOscillator();
+    var gain = tmAudioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(spec[0], now + spec[1]);
+    gain.gain.setValueAtTime(0.0001, now + spec[1]);
+    gain.gain.linearRampToValueAtTime(vol * 0.35, now + spec[1] + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + spec[1] + spec[2]);
+    osc.connect(gain);
+    gain.connect(tmAudioCtx.destination);
+    osc.start(now + spec[1]);
+    osc.stop(now + spec[1] + spec[2] + 0.02);
+  });
+}
+function syncSoundSettingsUI(){
+  var s = readSoundSettings();
+  if($("tm-sound-enabled")) $("tm-sound-enabled").checked = s.enabled;
+  if($("tm-sound-warn1m")) $("tm-sound-warn1m").checked = s.warn1m;
+  if($("tm-sound-volume")) $("tm-sound-volume").value = String(Math.round(s.volume * 100));
+  if($("tm-sound-volume-val")) $("tm-sound-volume-val").textContent = Math.round(s.volume * 100) + "%";
+}
+
+/* ---- 画面スリープ防止（Screen Wake Lock API） (#13) ---- */
+var wakeLockSentinel = null;
+var wakeLockWanted = false;
+function setWakeLockNote(msg){
+  var el = IS_CHILD ? $("child-wakelock-note") : $("tm-wakelock-note");
+  if(!el) return;
+  if(msg){
+    el.textContent = msg;
+    el.hidden = false;
+  }else{
+    el.textContent = "";
+    el.hidden = true;
+  }
+}
+async function syncWakeLock(shouldKeepAwake){
+  wakeLockWanted = !!shouldKeepAwake;
+  if(!wakeLockWanted){
+    if(wakeLockSentinel){
+      try{ await wakeLockSentinel.release(); }catch(e){}
+      wakeLockSentinel = null;
+    }
+    setWakeLockNote("");
+    return;
+  }
+  if(!("wakeLock" in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function"){
+    setWakeLockNote("この端末・ブラウザは画面の常時点灯に対応していません。端末の自動ロックをオフにしてください。");
+    return;
+  }
+  if(document.visibilityState !== "visible") return;
+  if(wakeLockSentinel && !wakeLockSentinel.released) return;
+  try{
+    wakeLockSentinel = await navigator.wakeLock.request("screen");
+    setWakeLockNote("");
+    wakeLockSentinel.addEventListener("release", function(){
+      wakeLockSentinel = null;
+    });
+  }catch(e){
+    setWakeLockNote("画面の常時点灯を開始できませんでした（省電力モード等の可能性があります）。端末の自動ロックをオフにしてください。");
+  }
+}
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState === "visible" && wakeLockWanted){
+    syncWakeLock(true);
+  }
+});
+
 var timerLastIdx = -1;
 var tmJumpManual = false;
 var timerConfirmHandlers = null;
@@ -4114,6 +4263,36 @@ function restoreStructureUndo(){
   toast("前のストラクチャー・レベル・残り時間に戻しました");
 }
 
+function updateMiniTimerBar(eff, L, isBreak, playNo, isPaused){
+  var lvEl = $("mini-timer-level");
+  var stEl = $("mini-timer-state");
+  var clkEl = $("mini-timer-clock");
+  var blEl = $("mini-timer-blinds");
+  var playEl = $("mini-timer-play");
+  if(!lvEl || !clkEl || !blEl || !playEl) return;
+  lvEl.textContent = eff.finished ? "FINISHED" : isBreak ? "BREAK" : "LEVEL " + playNo;
+  lvEl.classList.toggle("is-break", !!isBreak && !eff.finished);
+  if(stEl){
+    if(eff.finished){
+      stEl.textContent = "終了";
+      stEl.hidden = false;
+    }else if(isPaused){
+      stEl.textContent = "一時停止";
+      stEl.hidden = false;
+    }else if(!eff.running){
+      stEl.textContent = "開始前";
+      stEl.hidden = false;
+    }else{
+      stEl.hidden = true;
+    }
+  }
+  clkEl.textContent = fmtTimerClock(eff.remainMs);
+  blEl.textContent = (isBreak || eff.finished || !L) ? "—" : fmtTimerNum(L[1]) + " / " + fmtTimerNum(L[2]);
+  playEl.textContent = eff.running ? "❚❚" : "▶";
+  playEl.setAttribute("aria-label", eff.running ? "タイマー一時停止" : "タイマー開始");
+  playEl.classList.toggle("is-running", !!eff.running);
+}
+
 function renderTimer(){
   var t = state.timer;
   if(!t.levels.length) return;
@@ -4133,14 +4312,35 @@ function renderTimer(){
   $("tm-level").textContent = eff.finished ? "FINISHED"
     : isBreak ? "BREAK" : "LEVEL " + playNumbers[eff.idx];
   var dur = timerLevelDurMs(eff.idx);
-  $("tm-paused").hidden = !(!t.running && !eff.finished &&
-    t.remainMs != null && t.remainMs < dur);
+  var isPaused = !t.running && !eff.finished && t.remainMs != null && t.remainMs < dur;
+  $("tm-paused").hidden = !isPaused;
   var clockEl = $("tm-clock");
   clockEl.textContent = fmtTimerClock(eff.remainMs);
-  if(timerLastIdx !== -1 && eff.idx !== timerLastIdx){
+
+  /* レベル切替・ブレイク開始／終了・最終レベル終了の点滅と通知音（手動移動時は鳴らさない） */
+  if(eff.finished && !timerLastFinished && timerLastIdx !== -1){
     clockEl.classList.remove("flash"); void clockEl.offsetWidth; clockEl.classList.add("flash");
+    if(t.running) playTimerSound("finish", false);
+  }else if(timerLastIdx !== -1 && eff.idx !== timerLastIdx){
+    clockEl.classList.remove("flash"); void clockEl.offsetWidth; clockEl.classList.add("flash");
+    if(eff.running){
+      playTimerSound(isBreak ? "break" : "level", false);
+    }
+    timerWarn1mPlayedIdx = -1;
+  }else if(eff.running && !isBreak && !eff.finished && dur > 60000 &&
+           eff.remainMs <= 60000 && eff.remainMs > 55000 && timerWarn1mPlayedIdx !== eff.idx){
+    timerWarn1mPlayedIdx = eff.idx;
+    if(readSoundSettings().warn1m) playTimerSound("warn1m", false);
   }
   timerLastIdx = eff.idx;
+  timerLastFinished = !!eff.finished;
+
+  if(!IS_CHILD){
+    var wantWake = !!eff.running;
+    if(wantWake !== wakeLockWanted) syncWakeLock(wantWake);
+  }
+  updateMiniTimerBar(eff, L, isBreak, playNumbers[eff.idx] || 1, isPaused);
+
   $("tm-progress").style.width =
     (dur > 0 ? Math.max(0, Math.min(100, 100*(1 - eff.remainMs/dur))) : 100) + "%";
 
@@ -4216,6 +4416,24 @@ function timerFreeze(){
   else { t.remainMs = eff.remainMs; t.endsAt = null; }
   if(eff.finished){ t.running = false; t.remainMs = 0; t.endsAt = null; }
 }
+function toggleTimerPlay(){
+  unlockTimerAudio();
+  timerFreeze();
+  var t = state.timer;
+  if(t.running){
+    t.running = false;
+    t.remainMs = Math.max(0, (t.endsAt || Date.now()) - Date.now());
+    t.endsAt = null;
+  }else{
+    var remain = t.remainMs != null ? t.remainMs : timerLevelDurMs(t.lv);
+    if(remain <= 0) remain = timerLevelDurMs(t.lv);
+    t.running = true;
+    t.endsAt = Date.now() + remain;
+    t.remainMs = null;
+  }
+  save(); renderTimer();
+  syncWakeLock(!!t.running);
+}
 function timerGoto(idx, autoStart){
   var t = state.timer;
   idx = Math.max(0, Math.min(t.levels.length - 1, idx));
@@ -4227,7 +4445,12 @@ function timerGoto(idx, autoStart){
     t.remainMs = null;
   }else t.endsAt = null;
   tmJumpManual = false;
+  /* 手動で移動したときは通知音を鳴らさない */
+  timerLastIdx = idx;
+  timerLastFinished = false;
+  timerWarn1mPlayedIdx = -1;
   save(); renderTimer();
+  syncWakeLock(!!t.running);
 }
 /* 保存済みストラクチャーをタイマーに適用。keepCurrentLevel=true なら今のレベルと残り時間を保つ（#12） */
 function applySavedStructure(sv, keepCurrentLevel){
@@ -5118,21 +5341,38 @@ $("tables-view").addEventListener("click", function(e){
 });
 
 /* タイマー */
-$("tm-play").addEventListener("click", function(){
-  timerFreeze();
-  var t = state.timer;
-  if(t.running){
-    t.running = false;
-    t.remainMs = Math.max(0, (t.endsAt || Date.now()) - Date.now());
-    t.endsAt = null;
-  }else{
-    var remain = t.remainMs != null ? t.remainMs : timerLevelDurMs(t.lv);
-    if(remain <= 0) remain = timerLevelDurMs(t.lv);
-    t.running = true;
-    t.endsAt = Date.now() + remain;
-    t.remainMs = null;
+syncSoundSettingsUI();
+$("tm-play").addEventListener("click", toggleTimerPlay);
+if($("mini-timer-play"))$("mini-timer-play").addEventListener("click", toggleTimerPlay);
+if($("mini-timer-open"))$("mini-timer-open").addEventListener("click", function(){
+  document.querySelector('nav.tabs button[data-tab="timer"]').click();
+});
+if($("tm-sound-enabled"))$("tm-sound-enabled").addEventListener("change", function(){
+  var s = readSoundSettings();
+  s.enabled = this.checked;
+  saveSoundSettings(s);
+  if(s.enabled) unlockTimerAudio();
+});
+if($("tm-sound-warn1m"))$("tm-sound-warn1m").addEventListener("change", function(){
+  var s = readSoundSettings();
+  s.warn1m = this.checked;
+  saveSoundSettings(s);
+  if(s.warn1m) unlockTimerAudio();
+});
+if($("tm-sound-volume"))$("tm-sound-volume").addEventListener("input", function(){
+  var s = readSoundSettings();
+  s.volume = Math.min(1, Math.max(0, Number(this.value) / 100));
+  saveSoundSettings(s);
+  if($("tm-sound-volume-val")) $("tm-sound-volume-val").textContent = Math.round(s.volume * 100) + "%";
+});
+if($("tm-sound-test"))$("tm-sound-test").addEventListener("click", function(){
+  unlockTimerAudio();
+  var prev = readSoundSettings();
+  if(!prev.enabled){
+    toast("通知音がオフになっています。オンにしてお試しください");
+    return;
   }
-  save(); renderTimer();
+  playTimerSound("level", false);
 });
 $("tm-next-btn").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx + 1, false);
@@ -5906,7 +6146,17 @@ function renderChild(){
   var pn=0, numbers=[];
   t.levels.forEach(function(l,i){if(l[4]!==1){pn++;}numbers[i]=pn;});
   $("child-level").textContent=eff.finished?"FINISHED":isBreak?"BREAK":"LEVEL "+numbers[eff.idx];
-  $("child-clock").textContent=fmtTimerClock(eff.remainMs);
+  var childClockEl=$("child-clock");
+  childClockEl.textContent=fmtTimerClock(eff.remainMs);
+  if(eff.finished&&!childTimerLastFinished&&childTimerLastIdx!==-1){
+    childClockEl.classList.remove("flash");void childClockEl.offsetWidth;childClockEl.classList.add("flash");
+    if(t.running)playTimerSound("finish",true);
+  }else if(childTimerLastIdx!==-1&&eff.idx!==childTimerLastIdx){
+    childClockEl.classList.remove("flash");void childClockEl.offsetWidth;childClockEl.classList.add("flash");
+    if(t.running)playTimerSound(isBreak?"break":"level",true);
+  }
+  childTimerLastIdx=eff.idx;
+  childTimerLastFinished=!!eff.finished;
   var dur=(Number(L[0])||0)*60000;
   $("child-progress").style.width=dur>0?Math.max(0,Math.min(100,100*(1-eff.remainMs/dur)))+"%":"100%";
   $("child-blinds").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[1])+" / "+fmtTimerNum(L[2]);
@@ -6156,6 +6406,27 @@ async function initChildMode(){
       channel.onmessage=function(e){acceptChildEnvelope(e.data);};
     }
   }catch(e){}
+  if($("child-sound-toggle")){
+    $("child-sound-toggle").checked=readChildSoundEnabled();
+    $("child-sound-toggle").addEventListener("change",function(){
+      saveChildSoundEnabled(this.checked);
+      if(this.checked){
+        unlockTimerAudio();
+        playTimerSound("level",true);
+      }else{
+        setSoundBlockedHint(false);
+      }
+    });
+  }
+  if($("child-wakelock-toggle")){
+    var wlOn=readChildWakeLockEnabled();
+    $("child-wakelock-toggle").checked=wlOn;
+    if(wlOn)syncWakeLock(true);
+    $("child-wakelock-toggle").addEventListener("change",function(){
+      saveChildWakeLockEnabled(this.checked);
+      syncWakeLock(this.checked);
+    });
+  }
   setInterval(renderChild,250);
   $("child-player-open").addEventListener("click",function(){
     var p=childPlayerByName($("child-player-name").value);
