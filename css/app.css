@@ -540,6 +540,7 @@
     flex-direction:column;
     gap:8px;
   }
+  .tm-chips-bar[hidden]{display:none}
   .tm-chips-list{
     display:flex;
     flex-wrap:wrap;
