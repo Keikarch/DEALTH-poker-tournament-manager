@@ -73,14 +73,25 @@ https://dealth.mokusei.date/?room=<ランダムルームID>&pk=<公開署名鍵>
 | --- | --- |
 | `index.html` | 運営画面と子タイマー画面のHTML |
 | `css/app.css` | 画面のスタイル |
-| `js/app.js` | アプリの処理 |
+| `js/main.js` | 起動処理。読み込みと初期化の順番 |
+| `js/state.js` | 大会の状態と、端末への保存・読み込み |
+| `js/state-parse.js` | 保存データの検査と復元 |
+| `js/template-store.js` | 大会のテンプレートの読み書き |
+| `js/tournament.js` | 参加者数・順位・大会名などの集計 |
+| `js/payout.js` | ペイアウト |
+| `js/util.js` | 共通の処理 |
+| `js/app.js` | まだ機能ごとに分けていない処理 |
 | `js/https-redirect.js` | HTTPで開かれたときにHTTPSへ移す処理 |
 | `sw.js` | オフライン用のキャッシュと、新しい版の通知 |
 | `vendor/` | 同梱している外部スクリプト |
 | `supabase-config.js` | Supabaseの接続先 |
 | `supabase/`、`supabase.sql` | Edge Functionとデータベースの定義 |
 
-`index.html`、`css/`、`js/` のどれかを変えて公開するときは、`sw.js` の `ASSET_VERSION` と、`index.html` の3か所の `?v=` を同じ番号に上げてください。上げないと、開いたことのある端末に新しい版が届きません。
+`index.html`、`css/`、`js/` のどれかを変えて公開するときは、次で版の番号を上げてください。上げないと、開いたことのある端末に新しい版が届きません。`js/` にファイルを足したときは、`sw.js` の `PRECACHE_PATHS` にも足します。
+
+```powershell
+python tools/bump_version.py
+```
 
 ## ローカル起動
 
@@ -90,7 +101,7 @@ https://dealth.mokusei.date/?room=<ランダムルームID>&pk=<公開署名鍵>
 python -m http.server 8080
 ```
 
-ブラウザで http://localhost:8080/ を開いてください。スマホから子タイマーへ同期する場合は、GitHub PagesなどのHTTPS公開URLが必要です。
+ブラウザで http://localhost:8080/ を開いてください。`index.html` をファイルのまま開いても動きません。スマホから子タイマーへ同期する場合は、GitHub PagesなどのHTTPS公開URLが必要です。
 
 ## GitHub Pages
 

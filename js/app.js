@@ -1,825 +1,32 @@
-"use strict";
-/* ================================================================
-   DEALTH ポーカートーナメント運営（MVP）
-   参加者 / 席決め / ペイアウト / ストラクチャー / 結果
-   状態は localStorage に保存し、リロードしても続きから使える。
-   ================================================================ */
+/* まだ機能ごとに分けていない処理（#29〜#32 で分ける） */
+import {
+  $, armButton, copyText, downloadBlobFile, esc, isPlainObject, range, sanitizeFilenamePart,
+  shuffle, toast, wholeNumber, yen
+} from "./util.js?v=3";
+import {
+  BROKEN_KEY_PREFIX, LOCAL_META_KEY, STORAGE_KEY, brokenBackupTimestamp,
+  clearLoadRecoveryLock, currentLocalState, downloadBrokenRawData, freshDefaultState, load,
+  loadRecovery, readLastCloudUpdatedAt, readLocalUpdatedAt, renderLoadRecoveryBanner,
+  replaceState, resetNextId, save, state, statesEquivalent, storageWriteBlocked, takeNextId,
+  writeLocalUpdatedAt
+} from "./state.js?v=3";
+import {
+  normalizeGenObject, parseTournamentState, salvageTimerLevels,
+  validateExternalTournamentState
+} from "./state-parse.js?v=3";
+import {
+  TEMPLATES_KEY, mergeSavedTemplates, newTemplateId, persistStoredTemplates,
+  uniqueTemplateName
+} from "./template-store.js?v=3";
+import {
+  activeTournamentName, addonWindowOpen, addonsCount, alivePlayers, bustsCount, displayName,
+  entriesCount, entryClosed, nextPlace, playerById, recordedPlaces, savedById,
+  structureNameOfState, syncAutoCounts, unrecordedIds, winnerId
+} from "./tournament.js?v=3";
+import {payoutAmounts, renderPayout, standardPercents} from "./payout.js?v=3";
 
-var STORAGE_KEY = "poker-tournament-v1";
-var BROKEN_KEY_PREFIX = "poker-tournament-v1-broken-";
 var SYNC_KEY = "poker-tournament-sync-v1";
-var TEMPLATES_KEY = "dealth-tournament-templates-v1";
-var loadRecovery = null;
-var storageWriteBlocked = false;
-
-/* ---------- 状態 ---------- */
-function defaultState(){
-  return {
-    tournamentName: "",
-    tournamentNameManual: false,
-    players: [],              // {id, no, name, busted, rebuys, busts} nameが空なら通し番号(no)が名前代わり
-    nextNo: 1,                // 次に付ける通し番号（削除しても再利用しない）
-    seatsPerTable: 9,
-    tables: [],               // [[{playerId, seat}], ...] テーブルごとの席
-    payout: {
-      pool: 0,                  // 賞金総額（直接入力）
-      paidPlaces: 3, paidManual: false,
-      roundUnit: 100,
-      percents: [], percentsManual: false
-    },
-    /* 名前付きで保存したストラクチャー（編集はストラクチャータブのみ）。
-       levels はタイマーと同じ [分, SB, BB, Ante, ブレイクなら1] 形式 */
-    savedStructures: [presetSavedStructure()],
-    /* 大会のテンプレート（ストラクチャー・席数・賞金設定のみ。参加者・席・順位は含めない） */
-    savedTemplates: [],
-    /* 編集中の下書き。保存するまで保存済み・タイマーには反映されない */
-    structureEditor: null,    // 起動時に保存済みから作る
-    noMoreEntry: null,        // 締切時の残り {aliveIds, preBustedIds, entries}
-    finishOrder: [],          // 締切後に飛んだ順（最下位から）playerId。最後の1人は自動で1位
-    timer: timerDefaultState()  // 統合タイマー（単体タイマーの状態形式）
-  };
-}
-function freshDefaultState(){
-  var fresh = defaultState();
-  fresh.structureEditor = editorFromSaved(fresh.savedStructures[0], 0, false);
-  fresh.timer.appliedStructureId = fresh.savedStructures[0].id;
-  fresh.timer.appliedStructureName = fresh.savedStructures[0].name;
-  fresh.savedTemplates = readStoredTemplates();
-  return fresh;
-}
-function isPlainObject(v){
-  return !!v && typeof v === "object" && !Array.isArray(v);
-}
-/* 保存データの数値欄は、画面に出す前に必ず数値へそろえる */
-function wholeNumber(value, min, fallback){
-  var n = Number(value);
-  return Number.isSafeInteger(n) && n >= min ? n : fallback;
-}
-function normalizePlayerIds(players){
-  var used = {}, next = 1;
-  players.forEach(function(p){
-    p.id = wholeNumber(p.id, 1, 0);
-    if(used[p.id]) p.id = 0;
-    if(p.id){ used[p.id] = true; next = Math.max(next, p.id + 1); }
-  });
-  players.forEach(function(p){ if(!p.id) p.id = next++; });
-}
-function emptyDroppedCounts(){
-  return {players:0, seats:0, structures:0, levels:0, other:0};
-}
-function totalDroppedCount(d){
-  return (d.players||0) + (d.seats||0) + (d.structures||0) + (d.levels||0) + (d.other||0);
-}
-function formatDroppedSummary(d){
-  var parts = [];
-  if(d.players) parts.push("参加者 " + d.players + "件");
-  if(d.seats) parts.push("席・テーブル " + d.seats + "件");
-  if(d.structures) parts.push("ストラクチャー " + d.structures + "件");
-  if(d.levels) parts.push("レベル " + d.levels + "件");
-  if(d.other) parts.push("その他設定 " + d.other + "件");
-  return parts.join("、");
-}
-function salvageTimerLevels(rawLevels, allowZeroMin, dropped){
-  if(!Array.isArray(rawLevels)){
-    if(rawLevels !== undefined && dropped) dropped.levels++;
-    return [];
-  }
-  var out = [];
-  rawLevels.forEach(function(l){
-    if(!Array.isArray(l) || l.length < 4){
-      if(dropped) dropped.levels++;
-      return;
-    }
-    var mins = Number(l[0]);
-    if(!Number.isFinite(mins) || (allowZeroMin ? mins < 0 : mins <= 0)){
-      if(dropped) dropped.levels++;
-      return;
-    }
-    if(l[4] === 1){
-      out.push([mins, 0, 0, 0, 1]);
-    }else{
-      var sb = Number(l[1]), bb = Number(l[2]), ante = Number(l[3]);
-      if(!Number.isFinite(sb) || sb < 0 || !Number.isFinite(bb) || bb < 0 || !Number.isFinite(ante) || ante < 0){
-        if(dropped) dropped.levels++;
-        return;
-      }
-      out.push([mins, sb, bb, ante, 0]);
-    }
-  });
-  return out;
-}
-function normalizeGenObject(rawGen){
-  var base = defaultGenParams();
-  if(!isPlainObject(rawGen)) return base;
-  return {
-    levelMin: Number(rawGen.levelMin) >= 1 ? Number(rawGen.levelMin) : base.levelMin,
-    targetHours: Number(rawGen.targetHours) > 0 ? Number(rawGen.targetHours) : base.targetHours,
-    breakEvery: Number(rawGen.breakEvery) >= 1 ? Number(rawGen.breakEvery) : base.breakEvery,
-    breakMin: rawGen.breakMin != null && Number.isFinite(Number(rawGen.breakMin)) && Number(rawGen.breakMin) >= 0
-      ? Number(rawGen.breakMin) : base.breakMin,
-    startBB: Number(rawGen.startBB) >= 10 ? Math.min(1000, Math.round(Number(rawGen.startBB))) : base.startBB,
-    minChip: Number(rawGen.minChip) >= 1 ? Math.round(Number(rawGen.minChip)) : base.minChip
-  };
-}
-function newTemplateId(list){
-  var used = {};
-  (list || []).forEach(function(tp){ if(tp && tp.id) used[tp.id] = true; });
-  var id;
-  do{
-    id = "tpl-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
-  }while(used[id]);
-  return id;
-}
-function uniqueTemplateName(list, baseName){
-  var base = String(baseName || "").trim().slice(0, 60) || "テンプレート";
-  var names = {};
-  (list || []).forEach(function(tp){ if(tp && tp.name) names[tp.name] = true; });
-  if(!names[base]) return base;
-  var n = 2;
-  while(names[(base.slice(0, 54) + " " + n)]) n++;
-  return base.slice(0, 54) + " " + n;
-}
-function salvageTemplateList(rawList, dropped){
-  if(rawList === undefined) return [];
-  if(!Array.isArray(rawList)){
-    if(dropped) dropped.other++;
-    return [];
-  }
-  var clean = [], usedIds = {};
-  rawList.forEach(function(tp){
-    if(!isPlainObject(tp) || !isPlainObject(tp.structure) || !Array.isArray(tp.structure.levels)){
-      if(dropped) dropped.other++;
-      return;
-    }
-    var tpLevels = salvageTimerLevels(tp.structure.levels, false, dropped);
-    if(!tpLevels.length){
-      if(dropped) dropped.other++;
-      return;
-    }
-    var tid = (typeof tp.id === "string" && tp.id.trim() && !usedIds[tp.id.trim()])
-      ? tp.id.trim() : newTemplateId(clean);
-    usedIds[tid] = true;
-    var tname = (typeof tp.name === "string" && tp.name.trim())
-      ? tp.name.trim().slice(0, 60) : uniqueTemplateName(clean, "テンプレート");
-    var rawSt = tp.structure;
-    var rawPo = isPlainObject(tp.payout) ? tp.payout : {};
-    var paidPlaces = Math.min(50, Math.max(1, Math.round(Number(rawPo.paidPlaces) || 3)));
-    var paidManual = typeof rawPo.paidManual === "boolean" ? rawPo.paidManual : false;
-    var roundUnit = [1,10,100,500,1000].indexOf(Number(rawPo.roundUnit)) >= 0 ? Number(rawPo.roundUnit) : 100;
-    var percentsManual = typeof rawPo.percentsManual === "boolean" ? rawPo.percentsManual : false;
-    var percents = [];
-    if(Array.isArray(rawPo.percents)){
-      percents = rawPo.percents.map(function(x){
-        var n = Number(x);
-        return Number.isFinite(n) && n >= 0 ? n : 0;
-      });
-    }
-    clean.push({
-      id: tid,
-      name: tname,
-      seatsPerTable: Math.min(10, Math.max(2, Math.round(Number(tp.seatsPerTable) || 9))),
-      structure: {
-        name: (typeof rawSt.name === "string" && rawSt.name.trim()) ? rawSt.name.trim() : "ストラクチャー",
-        stack: wholeNumber(rawSt.stack, 0, 300),
-        addonChips: wholeNumber(rawSt.addonChips, 0, 0),
-        addonUntil: wholeNumber(rawSt.addonUntil, 0, 0),
-        gen: normalizeGenObject(rawSt.gen),
-        levels: tpLevels
-      },
-      payout: {
-        pool: Number.isFinite(Number(rawPo.pool)) ? Math.max(0, Math.round(Number(rawPo.pool))) : 0,
-        paidPlaces: paidPlaces,
-        paidManual: paidManual,
-        roundUnit: roundUnit,
-        percents: percents,
-        percentsManual: percentsManual
-      }
-    });
-  });
-  return clean;
-}
-function readStoredTemplates(){
-  try{
-    var raw = localStorage.getItem(TEMPLATES_KEY);
-    if(!raw) return [];
-    var parsed = JSON.parse(raw);
-    return salvageTemplateList(parsed, null);
-  }catch(e){ return []; }
-}
-function persistStoredTemplates(list){
-  try{
-    localStorage.setItem(TEMPLATES_KEY, JSON.stringify(Array.isArray(list) ? list : []));
-  }catch(e){}
-}
-function mergeSavedTemplates(primaryList, extraList){
-  var base = salvageTemplateList(Array.isArray(primaryList) ? JSON.parse(JSON.stringify(primaryList)) : [], null);
-  var seenIds = {}, seenNames = {};
-  base.forEach(function(tp){ seenIds[tp.id] = true; seenNames[tp.name] = true; });
-  salvageTemplateList(Array.isArray(extraList) ? JSON.parse(JSON.stringify(extraList)) : [], null).forEach(function(tp){
-    if(seenIds[tp.id]) return;
-    var copy = JSON.parse(JSON.stringify(tp));
-    if(seenNames[copy.name]) copy.name = uniqueTemplateName(base, copy.name);
-    seenIds[copy.id] = true;
-    seenNames[copy.name] = true;
-    base.push(copy);
-  });
-  return base;
-}
-/* 参加者・席・ストラクチャー・レベルを1件ずつ確かめ、壊れた項目だけを除いて復元する */
-function parseTournamentState(rawInput, options){
-  var opts = options || {};
-  var dropped = emptyDroppedCounts();
-  var src;
-  if(typeof rawInput === "string"){
-    try{
-      src = JSON.parse(rawInput);
-    }catch(e){
-      return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データをJSONとして読み込めませんでした"};
-    }
-  }else{
-    try{
-      src = JSON.parse(JSON.stringify(rawInput));
-    }catch(e){
-      return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データを読み込めませんでした"};
-    }
-  }
-  if(!isPlainObject(src)){
-    return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データの形式が不正です"};
-  }
-  if(opts.requireTournamentShape){
-    var hasPlayers = Array.isArray(src.players);
-    var hasTimerLevels = isPlainObject(src.timer) && Array.isArray(src.timer.levels) && src.timer.levels.length > 0;
-    var hasLegacyLevels = isPlainObject(src.structure) && Array.isArray(src.structure.levels) && src.structure.levels.length > 0;
-    if(!hasPlayers || (!hasTimerLevels && !hasLegacyLevels)){
-      return {ok:false, state:null, partial:false, dropped:dropped, error:"大会データの必須項目が見つかりません"};
-    }
-  }
-  try{
-    var base = defaultState();
-    var parsed = defaultState();
-
-    /* 大会名 */
-    if(src.tournamentName !== undefined && typeof src.tournamentName !== "string"){
-      dropped.other++;
-    }else if(typeof src.tournamentName === "string"){
-      parsed.tournamentName = src.tournamentName;
-    }
-    if(typeof src.tournamentNameManual === "boolean"){
-      parsed.tournamentNameManual = src.tournamentNameManual;
-    }
-
-    /* 1テーブルの席数 */
-    if(src.seatsPerTable !== undefined && (!Number.isFinite(Number(src.seatsPerTable)) || Number(src.seatsPerTable) < 2)){
-      dropped.other++;
-    }
-    parsed.seatsPerTable = Math.min(10, Math.max(2, Math.round(Number(src.seatsPerTable)||9)));
-
-    /* 参加者: 1人ずつ検証して壊れた要素だけ除外 */
-    var cleanPlayers = [];
-    if(src.players !== undefined && !Array.isArray(src.players)){
-      dropped.other++;
-    }else if(Array.isArray(src.players)){
-      src.players.forEach(function(p){
-        if(!isPlainObject(p)){ dropped.players++; return; }
-        cleanPlayers.push({
-          id: p.id,
-          no: p.no,
-          name: typeof p.name === "string" ? p.name : "",
-          rebuys: wholeNumber(p.rebuys, 0, 0),
-          addons: wholeNumber(p.addons, 0, 0),
-          busts: wholeNumber(p.busts, 0, 0) || (p.busted ? 1 : 0),
-          busted: !!p.busted
-        });
-      });
-    }
-    normalizePlayerIds(cleanPlayers);
-    var maxNo = 0;
-    cleanPlayers.forEach(function(p, i){
-      p.no = wholeNumber(p.no, 1, i + 1);
-      if(p.no > maxNo) maxNo = p.no;
-      if(p.name.trim() === String(p.no)) p.name = "";
-    });
-    parsed.players = cleanPlayers;
-    parsed.nextNo = wholeNumber(src.nextNo, 1, 0);
-    if(!parsed.nextNo || parsed.nextNo <= maxNo) parsed.nextNo = maxNo + 1;
-
-    /* 席決め: テーブル・席を1件ずつ検証（存在しない参加者や重複席は除外） */
-    var knownPlayer = {}, seatedPlayer = {}, cleanTables = [];
-    parsed.players.forEach(function(p){ knownPlayer[p.id] = true; });
-    if(src.tables !== undefined && !Array.isArray(src.tables)){
-      dropped.seats++;
-    }else if(Array.isArray(src.tables)){
-      src.tables.forEach(function(table){
-        if(!Array.isArray(table)){ dropped.seats++; return; }
-        var usedSeats = {}, cleanTable = [];
-        table.forEach(function(s){
-          if(!isPlainObject(s)){ dropped.seats++; return; }
-          var pid = wholeNumber(s.playerId, 1, 0);
-          var seatNo = wholeNumber(s.seat, 1, 0);
-          if(!knownPlayer[pid] || !seatNo || seatNo > 10 || seatedPlayer[pid] || usedSeats[seatNo]){
-            dropped.seats++;
-            return;
-          }
-          seatedPlayer[pid] = true;
-          usedSeats[seatNo] = true;
-          cleanTable.push({playerId: pid, seat: seatNo});
-        });
-        cleanTables.push(cleanTable);
-      });
-    }
-    parsed.tables = cleanTables;
-
-    /* ペイアウト */
-    if(src.payout !== undefined && !isPlainObject(src.payout)){
-      dropped.other++;
-    }else if(isPlainObject(src.payout)){
-      var rawPo = src.payout;
-      var poolVal = rawPo.pool;
-      if(poolVal === undefined){
-        poolVal = (rawPo.poolOverride !== "" && rawPo.poolOverride != null && !isNaN(Number(rawPo.poolOverride)))
-          ? Math.max(0, Number(rawPo.poolOverride))
-          : Math.max(0, (Number(rawPo.entries)||0) * (Number(rawPo.fee)||0));
-      }
-      parsed.payout = {
-        pool: Number.isFinite(Number(poolVal)) ? Math.max(0, Number(poolVal)) : 0,
-        paidPlaces: Math.max(1, Math.round(Number(rawPo.paidPlaces)||base.payout.paidPlaces)),
-        paidManual: typeof rawPo.paidManual === "boolean" ? rawPo.paidManual : false,
-        roundUnit: Math.max(1, Math.round(Number(rawPo.roundUnit)||base.payout.roundUnit)),
-        percents: Array.isArray(rawPo.percents) ? rawPo.percents.map(function(pct){
-          var n = Number(pct);
-          if(!Number.isFinite(n)){ dropped.other++; return 0; }
-          return n;
-        }) : [],
-        percentsManual: typeof rawPo.percentsManual === "boolean" ? rawPo.percentsManual : false
-      };
-      if(rawPo.percents !== undefined && !Array.isArray(rawPo.percents)) dropped.other++;
-    }
-
-    /* 旧 structure / タイマー */
-    var legacyStructure = null;
-    if(src.structure !== undefined && src.structure !== null){
-      if(isPlainObject(src.structure)) legacyStructure = src.structure;
-      else dropped.other++;
-    }
-    var baseTimer = base.timer;
-    var rawTimer = null;
-    if(src.timer !== undefined && src.timer !== null){
-      if(isPlainObject(src.timer)) rawTimer = src.timer;
-      else dropped.other++;
-    }
-    var timerLevels = [];
-    if(rawTimer && rawTimer.levels !== undefined){
-      timerLevels = salvageTimerLevels(rawTimer.levels, false, dropped);
-    }else if(legacyStructure && Array.isArray(legacyStructure.levels) && legacyStructure.levels.length){
-      timerLevels = salvageTimerLevels(structureLevelsToTimer(legacyStructure), false, dropped);
-    }
-    if(!timerLevels.length){
-      timerLevels = timerPresetLevels();
-    }
-    var tSrc = rawTimer || timerDefaultState();
-    if(!rawTimer && legacyStructure && legacyStructure.stack){
-      tSrc.stack = legacyStructure.stack;
-    }
-    var tName = typeof tSrc.name === "string" ? tSrc.name : baseTimer.name;
-    if(tName === "BPT 2027 WINTER — MAIN EVENT") tName = "例";
-    parsed.timer = {
-      name: tName,
-      stack: wholeNumber(tSrc.stack, 0, wholeNumber(baseTimer.stack, 0, 300)),
-      addonChips: wholeNumber(tSrc.addonChips, 0, wholeNumber(baseTimer.addonChips, 0, 300)),
-      addonUntil: wholeNumber(tSrc.addonUntil, 0, wholeNumber(baseTimer.addonUntil, 0, 12)),
-      addons: wholeNumber(tSrc.addons, 0, 0),
-      levels: timerLevels,
-      lv: Math.min(Math.max(0, Math.floor(Number(tSrc.lv)||0)), timerLevels.length - 1),
-      running: !!tSrc.running,
-      endsAt: (typeof tSrc.endsAt === "number" && Number.isFinite(tSrc.endsAt)) ? tSrc.endsAt : null,
-      remainMs: (typeof tSrc.remainMs === "number" && Number.isFinite(tSrc.remainMs)) ? tSrc.remainMs : null,
-      appliedStructureId: typeof tSrc.appliedStructureId === "string" && tSrc.appliedStructureId ? tSrc.appliedStructureId : null,
-      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : "",
-      scheduledStartAt: (typeof tSrc.scheduledStartAt === "number" && Number.isFinite(tSrc.scheduledStartAt) && tSrc.scheduledStartAt > 0) ? tSrc.scheduledStartAt : null,
-      autoStart: !!tSrc.autoStart,
-      chips: normalizeChips(tSrc.chips)
-    };
-
-    /* 保存済みストラクチャー: 1件ずつ検証して壊れた要素だけ除外 */
-    var cleanSaved = [], usedStructIds = {};
-    if(src.savedStructures !== undefined && !Array.isArray(src.savedStructures)){
-      dropped.structures++;
-    }else if(Array.isArray(src.savedStructures)){
-      src.savedStructures.forEach(function(sv){
-        if(!isPlainObject(sv) || !Array.isArray(sv.levels)){
-          dropped.structures++;
-          return;
-        }
-        var svLevels = salvageTimerLevels(sv.levels, false, dropped);
-        if(!svLevels.length){
-          dropped.structures++;
-          return;
-        }
-        var sid = (typeof sv.id === "string" && sv.id.trim() && !usedStructIds[sv.id.trim()])
-          ? sv.id.trim() : newStructureId(cleanSaved);
-        usedStructIds[sid] = true;
-        var sname = (typeof sv.name === "string" && sv.name.trim())
-          ? sv.name.trim() : uniqueStructureName(cleanSaved, "ストラクチャー");
-        cleanSaved.push({
-          id: sid,
-          name: sname,
-          stack: wholeNumber(sv.stack, 0, 300),
-          addonChips: wholeNumber(sv.addonChips, 0, 0),
-          addonUntil: wholeNumber(sv.addonUntil, 0, 0),
-          gen: normalizeGenObject(sv.gen),
-          chips: normalizeChips(sv.chips),
-          levels: svLevels
-        });
-      });
-    }
-    if(!cleanSaved.length){
-      var genFromLegacy = legacyStructure ? normalizeGenObject(legacyStructure) : defaultGenParams();
-      var appliedSaved = {
-        id: newStructureId([]),
-        name: (parsed.timer.name || "").trim() || "例",
-        stack: parsed.timer.stack || 300,
-        addonChips: parsed.timer.addonChips || 0,
-        addonUntil: parsed.timer.addonUntil || 0,
-        gen: genFromLegacy,
-        chips: cloneChips(parsed.timer.chips),
-        levels: cloneLevels(parsed.timer.levels)
-      };
-      cleanSaved = [appliedSaved];
-      parsed.timer.appliedStructureId = appliedSaved.id;
-      parsed.timer.appliedStructureName = appliedSaved.name;
-      if(legacyStructure && Array.isArray(legacyStructure.levels) && legacyStructure.levels.length){
-        var legacyLevels = salvageTimerLevels(structureLevelsToTimer(legacyStructure), false, null);
-        if(legacyLevels.length && JSON.stringify(legacyLevels) !== JSON.stringify(parsed.timer.levels)){
-          cleanSaved.push({
-            id: newStructureId(cleanSaved),
-            name: uniqueStructureName(cleanSaved, "生成したストラクチャー"),
-            stack: wholeNumber(legacyStructure.stack, 0, parsed.timer.stack || 300),
-            addonChips: parsed.timer.addonChips || 0,
-            addonUntil: parsed.timer.addonUntil || 0,
-            gen: genFromLegacy,
-            levels: legacyLevels
-          });
-        }
-      }
-    }
-    parsed.savedStructures = cleanSaved;
-
-    /* 適用中ストラクチャーの整合 */
-    var appliedExists = false;
-    if(parsed.timer.appliedStructureId){
-      parsed.savedStructures.forEach(function(sv){
-        if(sv.id === parsed.timer.appliedStructureId) appliedExists = true;
-      });
-    }
-    if(!appliedExists){
-      var match = null;
-      parsed.savedStructures.forEach(function(sv){
-        if(!match && JSON.stringify(normalizeLevels(sv.levels)) ===
-                     JSON.stringify(normalizeLevels(parsed.timer.levels))) match = sv;
-      });
-      parsed.timer.appliedStructureId = match ? match.id : null;
-      if(match) parsed.timer.appliedStructureName = match.name;
-    }
-
-    /* 大会名の整合・旧データ移行:
-       旧バージョンでストラクチャー名や初期値("例"等)が自動コピーされていた場合は未入力("")へ戻し、
-       独自に入力された大会名だけを保持する */
-    var trimmedTName = String(parsed.tournamentName || "").trim();
-    if(typeof src.tournamentNameManual === "boolean"){
-      parsed.tournamentNameManual = src.tournamentNameManual && !!trimmedTName;
-      parsed.tournamentName = parsed.tournamentNameManual ? trimmedTName : "";
-    }else{
-      var autoNames = {"": true, "例": true, "ポーカートーナメント": true, "BPT 2027 WINTER — MAIN EVENT": true};
-      if(parsed.timer.appliedStructureName) autoNames[parsed.timer.appliedStructureName.trim()] = true;
-      if(parsed.timer.name) autoNames[parsed.timer.name.trim()] = true;
-      parsed.savedStructures.forEach(function(sv){
-        if(sv && sv.name) autoNames[sv.name.trim()] = true;
-      });
-      if(!trimmedTName || autoNames[trimmedTName]){
-        parsed.tournamentName = "";
-        parsed.tournamentNameManual = false;
-      }else{
-        parsed.tournamentName = trimmedTName;
-        parsed.tournamentNameManual = true;
-      }
-    }
-
-    /* 編集中のストラクチャー下書き */
-    var validEditor = null;
-    if(src.structureEditor !== undefined && src.structureEditor !== null){
-      if(!isPlainObject(src.structureEditor) || !Array.isArray(src.structureEditor.levels)){
-        dropped.other++;
-      }else{
-        var edLevels = salvageTimerLevels(src.structureEditor.levels, true, dropped);
-        if(edLevels.length){
-          var rawEd = src.structureEditor;
-          var edGen = normalizeGenObject(rawEd.gen);
-          validEditor = {
-            id: typeof rawEd.id === "string" && rawEd.id ? rawEd.id : null,
-            name: typeof rawEd.name === "string" ? rawEd.name : "",
-            stack: wholeNumber(rawEd.stack, 0, 300),
-            addonChips: wholeNumber(rawEd.addonChips, 0, 0),
-            addonUntil: wholeNumber(rawEd.addonUntil, 0, 0),
-            gen: {
-              playerCount: isPlainObject(rawEd.gen) ? wholeNumber(rawEd.gen.playerCount, 0, 0) : 0,
-              playersManual: isPlainObject(rawEd.gen) ? !!rawEd.gen.playersManual : false,
-              levelMin: edGen.levelMin,
-              targetHours: edGen.targetHours,
-              breakEvery: edGen.breakEvery,
-              breakMin: edGen.breakMin,
-              startBB: edGen.startBB || 150,
-              minChip: edGen.minChip || 1
-            },
-            chips: normalizeChips(rawEd.chips),
-            levels: edLevels
-          };
-        }
-      }
-    }
-    if(!validEditor){
-      var startSaved = null;
-      parsed.savedStructures.forEach(function(sv){
-        if(sv.id === parsed.timer.appliedStructureId) startSaved = sv;
-      });
-      validEditor = editorFromSaved(startSaved || parsed.savedStructures[0],
-        legacyStructure ? wholeNumber(legacyStructure.playerCount, 0, 0) : 0,
-        legacyStructure ? !!legacyStructure.playersManual : false);
-    }
-    parsed.structureEditor = validEditor;
-
-    /* 結果記録の整形 */
-    if(src.finishOrder !== undefined && !Array.isArray(src.finishOrder)){
-      dropped.other++;
-    }
-    var rawFinishOrder = Array.isArray(src.finishOrder) ? src.finishOrder : [];
-    var validId = {};
-    parsed.players.forEach(function(pl){ validId[pl.id] = true; });
-    function cleanIds(ids, allowed){
-      var seen = {}, out = [];
-      (Array.isArray(ids) ? ids : []).forEach(function(id){
-        var numId = wholeNumber(id, 1, 0);
-        if(numId && validId[numId] && !seen[numId] && (!allowed || allowed[numId])){
-          seen[numId] = true; out.push(numId);
-        }
-      });
-      return out;
-    }
-    if(src.noMoreEntry !== undefined && src.noMoreEntry !== null &&
-       (!isPlainObject(src.noMoreEntry) || !Array.isArray(src.noMoreEntry.aliveIds))){
-      dropped.other++;
-      parsed.noMoreEntry = null;
-      parsed.finishOrder = [];
-    }else if(isPlainObject(src.noMoreEntry) && Array.isArray(src.noMoreEntry.aliveIds)){
-      var aliveIds = cleanIds(src.noMoreEntry.aliveIds);
-      var aliveSet = {};
-      aliveIds.forEach(function(id){ aliveSet[id] = true; });
-      if(src.noMoreEntry.preBustedIds !== undefined && !Array.isArray(src.noMoreEntry.preBustedIds)){
-        dropped.other++;
-      }
-      var preBustedIds = cleanIds(src.noMoreEntry.preBustedIds)
-        .filter(function(id){ return !aliveSet[id]; });
-      parsed.finishOrder = cleanIds(rawFinishOrder, aliveSet)
-        .slice(0, Math.max(0, aliveIds.length - 1));
-      if(aliveIds.length){
-        parsed.noMoreEntry = {
-          aliveIds: aliveIds,
-          preBustedIds: preBustedIds,
-          entries: wholeNumber(src.noMoreEntry.entries, 0,
-            parsed.players.reduce(function(sum, pl){ return sum + 1 + (pl.rebuys||0); }, 0))
-        };
-      }else{
-        parsed.noMoreEntry = null;
-        parsed.finishOrder = [];
-      }
-    }else if(Array.isArray(src.results) && src.results.length &&
-             src.results.length === parsed.players.length){
-      var legacy = cleanIds(src.results);
-      if(legacy.length){
-        parsed.noMoreEntry = {
-          aliveIds: legacy, preBustedIds: [],
-          entries: parsed.players.reduce(function(sum, pl){ return sum + 1 + (pl.rebuys||0); }, 0)
-        };
-        parsed.finishOrder = legacy.slice(1).reverse();
-        parsed.players.forEach(function(pl){ if(pl.id !== legacy[0]) pl.busted = true; });
-      }
-    }else{
-      parsed.noMoreEntry = null;
-      parsed.finishOrder = [];
-    }
-
-    /* 大会のテンプレート */
-    parsed.savedTemplates = salvageTemplateList(src.savedTemplates, dropped);
-
-    var dropTotal = totalDroppedCount(dropped);
-    return {ok:true, state:parsed, partial:dropTotal > 0, dropped:dropped, error:""};
-  }catch(e){
-    console.error("[DEALTH storage] Unexpected parse failure", e);
-    return {ok:false, state:null, partial:false, dropped:dropped, error:"保存データの復元中にエラーが発生しました"};
-  }
-}
-
-/* クラウドや過去の大会から読み込む前に、壊れていないことを確かめる */
-function validateExternalTournamentState(candidate){
-  var res = parseTournamentState(candidate, {requireTournamentShape:true});
-  if(!res.ok) return {ok:false, state:null, error:res.error || "大会データが壊れています"};
-  if(res.partial){
-    return {
-      ok:false,
-      state:null,
-      error:"大会データの一部が壊れています（" + formatDroppedSummary(res.dropped) + "）"
-    };
-  }
-  return {ok:true, state:res.state, error:""};
-}
-
-function brokenBackupTimestamp(){
-  var d = new Date();
-  function pad(n){ return n < 10 ? "0" + n : String(n); }
-  return d.getFullYear() + pad(d.getMonth()+1) + pad(d.getDate()) + "-" +
-    pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-}
-/* 壊れた元データを poker-tournament-v1-broken-<日時> として退避する。
-   すでに同じ内容の控えがあればそのキーを再利用し、リロードのたびに増やさない。 */
-function backupBrokenData(rawText){
-  if(typeof rawText !== "string" || !rawText.length){
-    return {saved:true, key:""};
-  }
-  try{
-    var existingKeys = [];
-    for(var i=0; i<localStorage.length; i++){
-      var k = localStorage.key(i);
-      if(k && k.indexOf(BROKEN_KEY_PREFIX) === 0){
-        if(localStorage.getItem(k) === rawText){
-          return {saved:true, key:k};
-        }
-        existingKeys.push(k);
-      }
-    }
-    var key = BROKEN_KEY_PREFIX + brokenBackupTimestamp();
-    if(localStorage.getItem(key) !== null){
-      key += "-" + Math.random().toString(36).slice(2, 6);
-    }
-    try{
-      localStorage.setItem(key, rawText);
-      return {saved:true, key:key};
-    }catch(quotaErr){
-      /* 容量不足のときだけ最も古い控えを整理して1回だけ再試行する */
-      existingKeys.sort();
-      while(existingKeys.length > 2){
-        localStorage.removeItem(existingKeys.shift());
-      }
-      localStorage.setItem(key, rawText);
-      return {saved:true, key:key};
-    }
-  }catch(e){
-    console.error("[DEALTH storage] Failed to persist broken backup", e);
-    return {saved:false, key:""};
-  }
-}
-
-var state = load();
-
-function load(){
-  var raw = null;
-  try{
-    raw = localStorage.getItem(STORAGE_KEY);
-  }catch(e){
-    return freshDefaultState();
-  }
-  if(!raw){
-    loadRecovery = null;
-    storageWriteBlocked = false;
-    return freshDefaultState();
-  }
-  var res = parseTournamentState(raw);
-  if(!res.ok){
-    var fatalBackup = backupBrokenData(raw);
-    loadRecovery = {
-      fatal: true,
-      partial: false,
-      rawText: raw,
-      backupKey: fatalBackup.key,
-      backupSaved: fatalBackup.saved,
-      dropped: res.dropped,
-      error: res.error
-    };
-    /* 空の初期状態で端末・クラウド・子タイマーを上書きしないよう保存と送信を止める */
-    storageWriteBlocked = true;
-    console.error("[DEALTH storage] Failed to load tournament data; writes blocked", res.error);
-    return freshDefaultState();
-  }
-  if(res.partial){
-    var partialBackup = backupBrokenData(raw);
-    loadRecovery = {
-      fatal: false,
-      partial: true,
-      rawText: raw,
-      backupKey: partialBackup.key,
-      backupSaved: partialBackup.saved,
-      dropped: res.dropped,
-      error: ""
-    };
-    /* 控えを残し終わるまでは保存と送信を止める */
-    storageWriteBlocked = !partialBackup.saved;
-    console.warn("[DEALTH storage] Partially recovered tournament data; excluded:", res.dropped);
-    return res.state;
-  }
-  loadRecovery = null;
-  storageWriteBlocked = false;
-  return res.state;
-}
-function clearLoadRecoveryLock(){
-  loadRecovery = null;
-  storageWriteBlocked = false;
-  renderLoadRecoveryBanner();
-}
-function renderLoadRecoveryBanner(){
-  var banner = $("data-recovery-banner");
-  if(!banner) return;
-  if(!loadRecovery || IS_CHILD){
-    banner.hidden = true;
-    return;
-  }
-  banner.hidden = false;
-  var titleEl = $("recovery-banner-title");
-  var detailEl = $("recovery-banner-detail");
-  var contBtn = $("recovery-continue");
-  if(loadRecovery.fatal){
-    titleEl.textContent = "保存データを読み込めませんでした（上書き防止のため自動保存を停止中）";
-    var backupNote = loadRecovery.backupSaved
-      ? "元のデータはこのブラウザ内（" + loadRecovery.backupKey + "）に退避済みです。"
-      : "ブラウザの容量制限等で控えを保存できていないため、先に「元のデータをファイルに書き出す」を実行してください。";
-    detailEl.textContent = (loadRecovery.error || "保存データの形式が壊れています") + "。" + backupNote +
-      "空の大会で上書きしないよう、端末保存・クラウド同期・子タイマー送信を止めています。下のボタンから選んでください。";
-    if(contBtn) contBtn.hidden = true;
-  }else{
-    titleEl.textContent = "壊れていた一部の項目を除いて大会データを復元しました";
-    var summary = formatDroppedSummary(loadRecovery.dropped);
-    var pNote = loadRecovery.backupSaved
-      ? "元のデータは控え（" + loadRecovery.backupKey + "）として残しています。"
-      : "控えの保存に失敗したため、自動保存を一時停止しています。必要に応じて元のデータをファイルに書き出してください。";
-    detailEl.textContent = "除外した項目: " + summary + "。残りの参加者・席・タイマー・ストラクチャーは復元されています。" + pNote;
-    if(contBtn) contBtn.hidden = false;
-  }
-}
-function downloadBrokenRawData(){
-  if(!loadRecovery || !loadRecovery.rawText){
-    toast("書き出せる元データがありません");
-    return;
-  }
-  try{
-    var blob = new Blob([loadRecovery.rawText], {type:"application/octet-stream"});
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement("a");
-    a.href = url;
-    a.download = "dealth-broken-data-" + brokenBackupTimestamp() + ".json";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
-    loadRecovery.exported = true;
-    toast("元のデータをファイルに書き出しました");
-  }catch(e){
-    toast("ファイルの書き出しに失敗しました");
-  }
-}
-var LOCAL_META_KEY="dealth-local-meta-v1";
 var cloudPendingOfflineSave=false;
-function readLocalMeta(){
-  try{
-    var meta=JSON.parse(localStorage.getItem(LOCAL_META_KEY)||"null");
-    return isPlainObject(meta)?meta:{};
-  }catch(e){return {};}
-}
-function readLocalUpdatedAt(){
-  var meta=readLocalMeta();
-  return typeof meta.updatedAt==="string"?meta.updatedAt:"";
-}
-function readLastCloudUpdatedAt(){
-  var meta=readLocalMeta();
-  return typeof meta.lastCloudUpdatedAt==="string"?meta.lastCloudUpdatedAt:"";
-}
-function writeLocalUpdatedAt(iso,cloudSyncedIso){
-  try{
-    var prev=readLocalMeta();
-    var next={
-      updatedAt:iso||new Date().toISOString(),
-      lastCloudUpdatedAt:cloudSyncedIso!==undefined?(cloudSyncedIso||""):(prev.lastCloudUpdatedAt||"")
-    };
-    localStorage.setItem(LOCAL_META_KEY,JSON.stringify(next));
-  }catch(e){}
-}
-function save(){
-  if(storageWriteBlocked) return false;
-  try{
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    persistStoredTemplates(state.savedTemplates);
-    writeLocalUpdatedAt();
-  }catch(e){}
-  scheduleCloudSave();
-  if(typeof scheduleChildPublish === "function") scheduleChildPublish();
-  return true;
-}
 
 var CLOUD_TABLE="dealth_tournaments";
 var HISTORY_TABLE="dealth_tournament_history";
@@ -915,33 +122,6 @@ function reportCloudError(context,error,statusText){
 function setMigrationStatus(text){
   var el=$("migration-status");
   if(el)el.textContent=text;
-}
-/* キーの並び順（Postgres jsonb の並び替え）に左右されない正規化文字列で比べる */
-function sortKeysDeep(value){
-  if(Array.isArray(value))return value.map(sortKeysDeep);
-  if(isPlainObject(value)){
-    var out={};
-    Object.keys(value).sort().forEach(function(k){
-      if(value[k]!==undefined)out[k]=sortKeysDeep(value[k]);
-    });
-    return out;
-  }
-  return value;
-}
-function canonicalState(value){
-  try{return JSON.stringify(sortKeysDeep(value));}catch(e){return "";}
-}
-function statesEquivalent(a,b){
-  var ca=canonicalState(a),cb=canonicalState(b);
-  if(ca&&ca===cb)return true;
-  var pa=parseTournamentState(a),pb=parseTournamentState(b);
-  if(pa.ok&&!pa.partial&&pb.ok&&!pb.partial){
-    return canonicalState(pa.state)===canonicalState(pb.state);
-  }
-  return false;
-}
-function currentLocalState(){
-  try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"null");}catch(e){return null;}
 }
 var initialAuthCallback=null;
 var authCallbackInProgress=false;
@@ -1055,7 +235,7 @@ async function useCloudRow(row){
   }
   clearLoadRecoveryLock();
   clearCloudConflictState();
-  state=checked.state;
+  replaceState(checked.state);
   var syncedIso=row.updated_at||new Date().toISOString();
   try{
     localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
@@ -1063,8 +243,7 @@ async function useCloudRow(row){
     writeLocalUpdatedAt(syncedIso,syncedIso);
   }catch(e){}
   cloudPendingOfflineSave=false;
-  nextId=1;
-  state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
+  resetNextId();
   editingId=null;
   closeNewTablePanel();
   syncAutoCounts();
@@ -1072,7 +251,7 @@ async function useCloudRow(row){
   setMigrationStatus("クラウドデータを使用中");
   setCloudStatus("saved","クラウド同期済み");
   renderAll();
-  if(typeof scheduleChildPublish==="function")scheduleChildPublish();
+  scheduleChildPublish();
   toast("クラウド大会データを読み込みました");
   return true;
 }
@@ -1127,7 +306,7 @@ async function saveCloudNow(showComplete){
     cloudSaveInFlight=false;
   }
 }
-function scheduleCloudSave(){
+export function scheduleCloudSave(){
   if(storageWriteBlocked)return;
   if(!cloudClient||!cloudUser)return;
   if(cloudConflictRow||cloudLoadInFlight)return;
@@ -1151,15 +330,6 @@ function persistLocalTournamentHistory(list){
     localStorage.setItem(HISTORY_KEY,JSON.stringify(list));
     return true;
   }catch(e){return false;}
-}
-function structureNameOfState(targetState){
-  var st=targetState||state;
-  var t=(st&&st.timer)||{};
-  var applied=null;
-  if(t.appliedStructureId&&Array.isArray(st&&st.savedStructures)){
-    st.savedStructures.forEach(function(sv){if(sv&&sv.id===t.appliedStructureId)applied=sv;});
-  }
-  return String((applied&&applied.name)||t.appliedStructureName||t.name||"").trim();
 }
 function savedTournamentName(targetState){
   return activeTournamentName(targetState);
@@ -1651,9 +821,8 @@ function rotateChildRoomAndPublish(needsReshare){
 function applyLoadedTournamentState(checkedState){
   clearLoadRecoveryLock();
   checkedState.savedTemplates=mergeSavedTemplates(state.savedTemplates,checkedState.savedTemplates);
-  state=checkedState;
-  nextId=1;
-  state.players.forEach(function(p){if(p.id>=nextId)nextId=p.id+1;});
+  replaceState(checkedState);
+  resetNextId();
   editingId=null;
   closeNewTablePanel();
   syncAutoCounts();
@@ -1723,21 +892,6 @@ async function deleteTournamentRecord(record){
   }
   renderTournamentHistory();
   toast("大会履歴を削除しました");
-}
-
-function sanitizeFilenamePart(raw){
-  var s=String(raw||"").trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g,"_").replace(/\s+/g,"_");
-  return s.slice(0,40)||"tournament";
-}
-function downloadBlobFile(blob,filename){
-  var url=URL.createObjectURL(blob);
-  var a=document.createElement("a");
-  a.href=url;
-  a.download=filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(function(){URL.revokeObjectURL(url);},1000);
 }
 /* 子タイマーの署名鍵・同期設定（SYNC_KEY / childSync / privateJwk / encryptionKey）は一切含めず、
    検証済みの大会データだけを書き出し用オブジェクトにまとめる */
@@ -2569,8 +1723,8 @@ function clearLocalAccountData(){
   pendingSaveLocalId=null;
   pendingNewRoomLocalId=null;
   pendingLoadContext=null;
-  state=load();
-  nextId=1;
+  replaceState(load());
+  resetNextId();
   editingId=null;
   closeNewTablePanel();
   syncAutoCounts();
@@ -2789,7 +1943,7 @@ function bindAccountUI(){
   });
 }
 
-async function initAccount(){
+export async function initAccount(){
   bindAccountUI();
   if(!dealthCloudConfigured()){
     setCloudStatus("", "ローカル");
@@ -3038,8 +2192,8 @@ function bindAppNavigation(){
       : "元のデータは退避済みです。新しい初期状態の大会を開始しますか？";
     if(!window.confirm(warnMsg)) return;
     clearLoadRecoveryLock();
-    state = freshDefaultState();
-    nextId = 1;
+    replaceState(freshDefaultState());
+    resetNextId();
     editingId = null;
     closeNewTablePanel();
     syncAutoCounts();
@@ -3057,7 +2211,7 @@ function bindAppNavigation(){
     toast("復元されたデータで続行します");
   });
 }
-function initAppNavigation(){
+export function initAppNavigation(){
   bindAppNavigation();
   if(!initialAuthCallback)initialAuthCallback=captureInitialAuthCallback();
   var seen=false;
@@ -3066,124 +2220,6 @@ function initAppNavigation(){
   renderLoadRecoveryBanner();
   if(!seen && !loadRecovery && !(initialAuthCallback&&initialAuthCallback.hasUrlCallback))$("landing").hidden=false;
   else showAppView("home");
-}
-
-var nextId = 1;
-state.players.forEach(function(p){ if(p.id >= nextId) nextId = p.id + 1; });
-
-/* ---------- 小道具 ---------- */
-function $(id){ return document.getElementById(id); }
-function esc(s){
-  return String(s).replace(/[&<>"']/g, function(c){
-    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
-  });
-}
-function yen(n){ return "¥" + Math.round(n).toLocaleString("ja-JP"); }
-function playerById(id){
-  for(var i=0;i<state.players.length;i++) if(state.players[i].id === id) return state.players[i];
-  return null;
-}
-function alivePlayers(){ return state.players.filter(function(p){ return !p.busted; }); }
-/* エントリー総数 = 登録人数 + REBUY回数（タイマーのENTRIESと同じ分母） */
-function entriesCount(){
-  return state.players.reduce(function(sum,p){ return sum + 1 + (p.rebuys||0); }, 0);
-}
-function bustsCount(){
-  return state.players.reduce(function(sum,p){ return sum + (p.busts||0); }, 0);
-}
-/* ADD-ON合計 = 各参加者の回数の合計。
-   timer.addons は旧形式（タイマータブで数だけ増減していた頃）の
-   誰の分か分からない分で、合計チップが変わらないよう足し込む */
-function addonsCount(){
-  return (state.timer.addons||0) +
-    state.players.reduce(function(sum,p){ return sum + (p.addons||0); }, 0);
-}
-/* アドオン受付レベル。0は制限なし、1以上は指定レベル終了まで。 */
-function addonWindowOpen(){
-  var until = Number(state.timer.addonUntil)||0;
-  if(until <= 0) return true;
-  var eff = timerEffective(Date.now());
-  var playLevel = 0;
-  for(var i=0;i<=eff.idx;i++){
-    if(state.timer.levels[i] && state.timer.levels[i][4] !== 1) playLevel++;
-  }
-  return playLevel <= until;
-}
-/* ---- NO MORE ENTRY と下位からの順位記録 ---- */
-function entryClosed(){ return !!state.noMoreEntry; }
-/* 締切時に残っていた人のうち、まだ順位が付いていない人 */
-function unrecordedIds(){
-  if(!state.noMoreEntry) return [];
-  var recorded = {};
-  state.finishOrder.forEach(function(id){ recorded[id] = true; });
-  return state.noMoreEntry.aliveIds.filter(function(id){ return !recorded[id]; });
-}
-/* 最後の1人はタップ不要で自動的に1位 */
-function winnerId(){
-  var left = unrecordedIds();
-  return entryClosed() && left.length === 1 ? left[0] : null;
-}
-/* 次にタップした人の順位（締切時の残り人数が最下位） */
-function nextPlace(){
-  return state.noMoreEntry
-    ? state.noMoreEntry.aliveIds.length - state.finishOrder.length : 0;
-}
-/* 記録済みの順位を1位から順に [{place, id}]。優勝が決まれば1位も含む */
-function recordedPlaces(){
-  if(!entryClosed()) return [];
-  var aliveN = state.noMoreEntry.aliveIds.length;
-  var rows = state.finishOrder.map(function(id, i){
-    return {place: aliveN - i, id: id};
-  });
-  var w = winnerId();
-  if(w != null) rows.push({place: 1, id: w});
-  return rows.sort(function(a, b){ return a.place - b.place; });
-}
-/* 表示名: 名前が付いていれば名前、なければ通し番号 */
-function displayName(p){ return p.name && p.name.trim() ? p.name : String(p.no); }
-function shuffle(arr){
-  var a = arr.slice();
-  for(var i=a.length-1;i>0;i--){
-    var j = Math.floor(Math.random()*(i+1));
-    var t=a[i]; a[i]=a[j]; a[j]=t;
-  }
-  return a;
-}
-var toastTimer = null;
-function toast(msg){
-  var el = $("toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(function(){ el.classList.remove("show"); }, 2200);
-}
-function copyText(text, doneMsg){
-  function fallback(){
-    var ta = document.createElement("textarea");
-    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-    document.body.appendChild(ta); ta.select();
-    try{
-      if(document.execCommand("copy")) toast(doneMsg);
-      else toast("コピーできませんでした");
-    }
-    catch(e){ toast("コピーできませんでした"); }
-    document.body.removeChild(ta);
-  }
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(text).then(function(){ toast(doneMsg); }, fallback);
-  }else fallback();
-}
-/* 破壊的操作は2回押しで確定（ダイアログが使えない環境のため） */
-function armButton(btn, label, action){
-  if(btn.dataset.armed === "1"){
-    btn.dataset.armed = ""; btn.textContent = label; btn.classList.remove("danger");
-    action();
-  }else{
-    btn.dataset.armed = "1"; btn.textContent = "もう一度押すと実行"; btn.classList.add("danger");
-    setTimeout(function(){
-      if(btn.dataset.armed === "1"){ btn.dataset.armed=""; btn.textContent=label; btn.classList.remove("danger"); }
-    }, 3000);
-  }
 }
 
 /* ================================================================
@@ -3217,7 +2253,7 @@ function addPlayerByName(){
     if(document.activeElement !== input) input.focus();
     return;
   }
-  state.players.push({id: nextId++, no: state.nextNo++, name: name, busted: false, rebuys: 0, busts: 0, addons: 0});
+  state.players.push({id: takeNextId(), no: state.nextNo++, name: name, busted: false, rebuys: 0, busts: 0, addons: 0});
   syncAutoCounts();
   /* 描画より先に入力欄を空にする（変換は確定済みなので安全） */
   input.value = "";
@@ -3239,7 +2275,7 @@ function addPlayers(names){
     if(!name) return;
     if(existing[name]){ skipped.push(name); return; }
     existing[name] = true;
-    state.players.push({id: nextId++, no: state.nextNo++, name: name, busted: false, rebuys: 0, busts: 0, addons: 0});
+    state.players.push({id: takeNextId(), no: state.nextNo++, name: name, busted: false, rebuys: 0, busts: 0, addons: 0});
     added++;
   });
   syncAutoCounts();
@@ -3288,13 +2324,6 @@ function removePlayer(id){
   syncAutoCounts();
   save(); renderAll();
 }
-/* 手入力されていない人数欄は参加者数に自動で追随させる */
-function syncAutoCounts(){
-  var n = entriesCount();
-  if(state.structureEditor && !state.structureEditor.gen.playersManual)
-    state.structureEditor.gen.playerCount = n;
-  refreshPayoutPercents();
-}
 
 /* ================================================================
    席決め
@@ -3326,7 +2355,6 @@ function drawSeats(targets){
   save(); renderAll();
   return tableCount;
 }
-function range(a,b){ var r=[]; for(var i=a;i<=b;i++) r.push(i); return r; }
 
 /* 席のない生存者（遅刻・追加・リエントリー）。BUSTした人は対象にしない */
 function unseatedAlivePlayers(){
@@ -3715,61 +2743,6 @@ function renderNewTablePanel(){
 }
 
 /* ================================================================
-   ペイアウト
-   ================================================================ */
-/* 標準配分（%）。10位までは定番の形、それ以上は緩やかな減衰で生成 */
-var STANDARD_PERCENTS = {
-  1:[100], 2:[65,35], 3:[50,30,20], 4:[40,27,20,13],
-  5:[35,24,17,14,10], 6:[32,22,16,12,10,8],
-  7:[30,20,15,12,9,8,6], 8:[28,19,14,11,9,7,6,6],
-  9:[26,18,13,11,9,7,6,5,5], 10:[24,16,12,10,9,7,6,6,5,5]
-};
-function standardPercents(paid){
-  if(paid <= 0) return [];
-  if(STANDARD_PERCENTS[paid]) return STANDARD_PERCENTS[paid].slice();
-  /* 11位以上: 1位から幾何級数的に減らし、合計100に正規化 */
-  var weights = [], w = 1;
-  for(var i=0;i<paid;i++){ weights.push(w); w *= 0.88; }
-  var sum = weights.reduce(function(a,b){return a+b;},0);
-  var pcts = weights.map(function(x){ return Math.round(x/sum*1000)/10; });
-  var diff = Math.round((100 - pcts.reduce(function(a,b){return a+b;},0))*10)/10;
-  pcts[0] = Math.round((pcts[0]+diff)*10)/10;
-  return pcts;
-}
-function prizePool(){
-  return Math.max(0, Number(state.payout.pool) || 0);
-}
-/* 入賞人数・%が手入力でなければ標準値に追随させる（入賞人数は参加者数の約15%） */
-function refreshPayoutPercents(){
-  var po = state.payout;
-  if(!po.paidManual && entriesCount() > 0)
-    po.paidPlaces = Math.max(1, Math.round(entriesCount() * 0.15));
-  if(!po.paidPlaces) po.paidPlaces = 3;
-  if(!po.percentsManual)
-    po.percents = standardPercents(po.paidPlaces);
-  else if(po.percents.length !== po.paidPlaces){
-    /* 入賞人数が変わったら長さだけ合わせる */
-    var next = standardPercents(po.paidPlaces);
-    for(var i=0;i<Math.min(next.length, po.percents.length);i++) next[i] = po.percents[i];
-    po.percents = next;
-  }
-}
-/* 各順位の金額。合計が%通り100なら丸め端数を1位に寄せて総額と一致させる */
-function payoutAmounts(){
-  var po = state.payout, pool = prizePool(), unit = po.roundUnit || 1;
-  var amounts = po.percents.map(function(pct){
-    return Math.round(pool * (Number(pct)||0) / 100 / unit) * unit;
-  });
-  var pctSum = po.percents.reduce(function(a,b){ return a + (Number(b)||0); }, 0);
-  if(amounts.length && Math.abs(pctSum - 100) < 0.05){
-    var total = amounts.reduce(function(a,b){return a+b;},0);
-    amounts[0] += pool - total;
-    if(amounts[0] < 0) amounts[0] = 0;
-  }
-  return amounts;
-}
-
-/* ================================================================
    ストラクチャー生成
    ================================================================ */
 /* 切りのいいブラインド額の候補（BB用） */
@@ -3795,31 +2768,31 @@ function snapBB(target, prev){
    保存済みを選んで適用するだけ（直接編集しない）。
    levels は [分, SB, BB, Ante, ブレイクなら1]。
    ================================================================ */
-function defaultGenParams(){
+export function defaultGenParams(){
   return {levelMin:30, targetHours:6, breakEvery:4, breakMin:10, startBB:150, minChip:1};
 }
-function cloneLevels(levels){
+export function cloneLevels(levels){
   return (Array.isArray(levels) ? levels : []).filter(Array.isArray).map(function(l){ return l.slice(); });
 }
-function normalizeLevels(levels){
+export function normalizeLevels(levels){
   return (Array.isArray(levels) ? levels : []).filter(Array.isArray).map(function(l){
     return l[4] === 1 ? [Number(l[0])||0, 0, 0, 0, 1]
                       : [Number(l[0])||0, Number(l[1])||0, Number(l[2])||0, Number(l[3])||0, 0];
   });
 }
-function newStructureId(existing){
+export function newStructureId(existing){
   var id;
   do{ id = "s" + Date.now().toString(36) + Math.floor(Math.random()*1e6).toString(36); }
   while((existing || []).some(function(sv){ return sv.id === id; }));
   return id;
 }
-function uniqueStructureName(existing, base){
+export function uniqueStructureName(existing, base){
   var names = {};
   (existing || []).forEach(function(sv){ names[sv.name] = true; });
   if(!names[base]) return base;
   for(var i=2;;i++){ if(!names[base + " " + i]) return base + " " + i; }
 }
-function presetSavedStructure(){
+export function presetSavedStructure(){
   return {
     id: "preset-example", name: "例",
     stack: 300, addonChips: 300, addonUntil: 12,
@@ -3827,7 +2800,7 @@ function presetSavedStructure(){
   };
 }
 /* チップの色・点数と色替え判定 (#50) */
-function normalizeChips(arr){
+export function normalizeChips(arr){
   if(!Array.isArray(arr)) return [];
   var out = [];
   for(var i = 0; i < arr.length && out.length < 20; i++){
@@ -3843,7 +2816,7 @@ function normalizeChips(arr){
   out.sort(function(a, b){ return a.value - b.value; });
   return out;
 }
-function cloneChips(arr){
+export function cloneChips(arr){
   return normalizeChips(arr).map(function(c){
     return { color: c.color, colorName: c.colorName, value: c.value };
   });
@@ -3935,7 +2908,7 @@ function renderChipsBar(barId, listId, alertId, levels, curIdx, rawChips){
   }
 }
 
-function editorFromSaved(sv, playerCount, playersManual){
+export function editorFromSaved(sv, playerCount, playersManual){
   return {
     id: sv.id, name: sv.name,
     stack: sv.stack, addonChips: sv.addonChips, addonUntil: sv.addonUntil,
@@ -3951,17 +2924,6 @@ function editorFromSaved(sv, playerCount, playersManual){
     chips: cloneChips(sv.chips),
     levels: cloneLevels(sv.levels)
   };
-}
-function savedById(id){
-  var found = null;
-  (state.savedStructures || []).forEach(function(sv){ if(sv.id === id) found = sv; });
-  return found;
-}
-function activeTournamentName(targetState){
-  var st = targetState || state;
-  var manual = String((st && st.tournamentName) || "").trim();
-  if(manual) return manual;
-  return structureNameOfState(st) || "ポーカートーナメント";
 }
 function syncTournamentNameUI(){
   var effective = activeTournamentName();
@@ -4104,7 +3066,7 @@ function fmtBlind(n){ return Number.isInteger(n) ? String(n) : String(n); }
    レベル形式は単体版と同じ [分, SB, BB, Ante, ブレイクなら1]。
    ENTRIES / BUSTS は参加者データから算出し、REBUYで分母が増える。
    ================================================================ */
-function timerPresetLevels(){
+export function timerPresetLevels(){
   var blinds = [
     [1,2],[2,3],[2,4],[3,6],[4,8],[5,10],[6,12],[8,16],[10,20],[12,24],
     [15,30],[20,40],[25,50],[30,60],[40,80],[50,100],[60,120],[80,160],
@@ -4120,7 +3082,7 @@ function timerPresetLevels(){
   });
   return out;
 }
-function timerDefaultState(){
+export function timerDefaultState(){
   return {
     name: "例",
     stack: 300, addonChips: 300, addonUntil: 12, addons: 0,
@@ -4131,7 +3093,7 @@ function timerDefaultState(){
   };
 }
 /* ストラクチャータブの生成結果 -> タイマーのレベル形式 */
-function structureLevelsToTimer(st){
+export function structureLevelsToTimer(st){
   return (Array.isArray(st && st.levels) ? st.levels : []).filter(isPlainObject).map(function(l){
     return l.isBreak ? [l.minutes,0,0,0,1]
                      : [st.levelMin, l.sb, l.bb, l.ante, 0];
@@ -4142,7 +3104,7 @@ function timerLevelDurMs(idx){
   return L ? Math.max(0, L[0]||0) * 60000 : 0;
 }
 /* 現在時刻での実効状態（単体版と同じく決定的にレベルを進める） */
-function timerEffective(now){
+export function timerEffective(now){
   var t = state.timer, idx = t.lv, finished = false;
   if(!Array.isArray(t.levels) || !t.levels.length){
     t.levels = timerPresetLevels();
@@ -4326,11 +3288,6 @@ async function syncWakeLock(shouldKeepAwake){
     setWakeLockNote("画面の常時点灯を開始できませんでした（省電力モード等の可能性があります）。端末の自動ロックをオフにしてください。");
   }
 }
-document.addEventListener("visibilitychange", function(){
-  if(document.visibilityState === "visible" && wakeLockWanted){
-    syncWakeLock(true);
-  }
-});
 
 var timerLastIdx = -1;
 var tmJumpManual = false;
@@ -4554,7 +3511,7 @@ function updateMiniTimerBar(eff, L, isBreak, playNo, isPaused, countdownMs){
   playEl.classList.toggle("is-running", !!eff.running);
 }
 
-function renderTimer(){
+export function renderTimer(){
   var t = state.timer;
   if(!t.levels.length) return;
   var now = Date.now();
@@ -4911,8 +3868,6 @@ function toggleBoardFullscreen(boardEl){
   activeFallbackFsBoard = boardEl;
   syncFullscreenButtons();
 }
-document.addEventListener("fullscreenchange", syncFullscreenButtons);
-document.addEventListener("webkitfullscreenchange", syncFullscreenButtons);
 /* 保存済みストラクチャーをタイマーに適用。keepCurrentLevel=true なら今のレベルと残り時間を保つ（#12） */
 function applySavedStructure(sv, keepCurrentLevel){
   var t = state.timer;
@@ -5190,7 +4145,7 @@ function renderTimerStructure(){
 /* ================================================================
    描画
    ================================================================ */
-function renderStats(){
+export function renderStats(){
   $("st-entries").textContent = entriesCount();
   $("st-remaining").textContent = alivePlayers().length;
   $("st-tables").textContent = state.tables.length;
@@ -5518,53 +4473,11 @@ function movePlayerTo(playerId, ti, seatNo){
   var p = playerById(playerId);
   toast((p ? displayName(p) : "プレイヤー") + "を移動しました");
 }
-function renderPayout(){
-  var po = state.payout;
-  /* 入力中は欄の値を書き戻さない（打っている途中で消えないように） */
-  var poolInput = $("po-pool-input");
-  if(document.activeElement !== poolInput) poolInput.value = po.pool || "";
-  $("po-paid").value = po.paidPlaces || "";
-  $("po-round").value = String(po.roundUnit);
-  $("po-pool").textContent = yen(prizePool());
-
-  var amounts = payoutAmounts();
-  var box = $("payout-table");
-  if(!po.percents.length){
-    box.innerHTML = '<div class="empty">賞金総額を入れると配分が表示されます</div>';
-  }else{
-    var rows = po.percents.map(function(pct,i){
-      return '<tr><td>' + (i+1) + '位</td>' +
-        '<td><input type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(pct) +
-        '" data-pct="' + i + '" aria-label="' + (i+1) + '位の割合（%）" /></td>' +
-        '<td>' + yen(amounts[i]||0) + '</td></tr>';
-    }).join("");
-    var pctSum = po.percents.reduce(function(a,b){return a+(Number(b)||0);},0);
-    var amtSum = amounts.reduce(function(a,b){return a+b;},0);
-    box.innerHTML = '<table><thead><tr><th>順位</th><th>割合 %</th><th>金額</th></tr></thead>' +
-      '<tbody>' + rows +
-      '<tr class="total"><td>合計</td><td>' + (Math.round(pctSum*10)/10) + '%</td><td>' + yen(amtSum) + '</td></tr>' +
-      '</tbody></table>';
-    box.querySelectorAll("[data-pct]").forEach(function(input){
-      input.addEventListener("change", function(){
-        var i = Number(input.dataset.pct);
-        state.payout.percents[i] = Number(input.value) || 0;
-        state.payout.percentsManual = true;
-        save(); renderAll();
-      });
-    });
-  }
-  var warn = $("payout-warn");
-  var sum = po.percents.reduce(function(a,b){return a+(Number(b)||0);},0);
-  if(po.percents.length && Math.abs(sum-100) >= 0.05){
-    warn.textContent = "割合の合計が" + (Math.round(sum*10)/10) + "%です（100%にしてください）";
-    warn.hidden = false;
-  }else warn.hidden = true;
-}
 function renderStructure(){
   renderSavedStructures();
   renderStructureEditor(false);
 }
-function renderResults(){
+export function renderResults(){
   var amounts = payoutAmounts();
   var undoBtn = $("undo-result"), clearBtn = $("clear-results"), copyBtn = $("copy-results");
   if(!entryClosed()){
@@ -5616,752 +4529,11 @@ function renderResults(){
   }).join("");
   $("results-list").innerHTML = '<ol class="results">' + html + "</ol>";
 }
-function renderAll(){
+export function renderAll(){
   renderStats(); renderEntryClose(); renderPlayers(); renderSeats();
   renderTimer(); renderTimerStructure(); syncTournamentNameUI();
   renderPayout(); renderStructure(); renderResults();
 }
-
-/* ================================================================
-   操作の配線
-   ================================================================ */
-/* タブ切替 */
-document.querySelectorAll("nav.tabs button").forEach(function(btn){
-  btn.addEventListener("click", function(){
-    document.querySelectorAll("nav.tabs button").forEach(function(b){
-      b.setAttribute("aria-selected", b === btn ? "true" : "false");
-    });
-    document.querySelectorAll("section.panel").forEach(function(p){ p.classList.remove("on"); });
-    $("panel-" + btn.dataset.tab).classList.add("on");
-    window.scrollTo(0,0);
-  });
-});
-
-/* 参加者: 名前を入れてEnter（または追加ボタン）で1人ずつ追加 */
-/* 追加ボタンを押しても入力欄のフォーカスを外さない。
-   外れてから focus() し直すと、iOSでキーボードは開いたまま
-   変換候補だけ出て入力欄に入らない状態になるため */
-$("add-name-btn").addEventListener("mousedown", function(e){ e.preventDefault(); });
-$("add-name-btn").addEventListener("click", addPlayerByName);
-$("add-name").addEventListener("compositionstart", function(){ addNameComposing = true; });
-$("add-name").addEventListener("compositionend", function(){ addNameComposing = false; });
-$("add-name").addEventListener("blur", function(){ addNameComposing = false; });
-$("add-name").addEventListener("keydown", function(e){
-  /* 日本語入力の変換確定Enterでは追加しない */
-  if(e.key === "Enter" && !e.isComposing && e.keyCode !== 229){
-    e.preventDefault();
-    addPlayerByName();
-  }
-});
-$("add-bulk").addEventListener("click", function(){
-  addPlayers($("bulk-names").value.split(/\r?\n/));
-  $("bulk-names").value = "";
-});
-$("players-list").addEventListener("click", function(e){
-  var assignBtn = e.target.closest("[data-assign-seat]");
-  if(assignBtn){ seatSinglePlayerRandom(Number(assignBtn.dataset.assignSeat)); return; }
-  var addonBtn = e.target.closest("[data-addon]");
-  if(addonBtn){ addAddon(Number(addonBtn.dataset.addon)); return; }
-  var leaveBtn = e.target.closest("[data-leave-seat]");
-  if(leaveBtn){ leaveSeat(Number(leaveBtn.dataset.leaveSeat)); return; }
-  var bustBtn = e.target.closest("[data-bust]");
-  if(bustBtn){ toggleBust(Number(bustBtn.dataset.bust)); return; }
-  var removeBtn = e.target.closest("[data-remove]");
-  if(removeBtn){ removePlayer(Number(removeBtn.dataset.remove)); return; }
-  var editBtn = e.target.closest("[data-edit-name]");
-  if(editBtn){ startEditName(Number(editBtn.dataset.editName)); return; }
-  var saveBtn = e.target.closest("[data-save-name]");
-  if(saveBtn){
-    var input = document.querySelector("[data-name-input]");
-    renamePlayer(Number(saveBtn.dataset.saveName), input ? input.value : "");
-  }
-});
-/* 保存ボタンは入力欄のフォーカスを奪わずに押せるようにする（blur保存との二重実行防止） */
-$("players-list").addEventListener("mousedown", function(e){
-  if(e.target.closest("[data-save-name]")) e.preventDefault();
-});
-/* 編集中: Enter / フォーカスを外すと保存、Escで取り消し */
-$("players-list").addEventListener("keydown", function(e){
-  if(!e.target.matches("[data-name-input]")) return;
-  /* 日本語入力の変換確定Enterでは保存しない */
-  if(e.key === "Enter" && !e.isComposing && e.keyCode !== 229){ e.target.blur(); }
-  else if(e.key === "Escape"){
-    editingId = null;
-    renderAll();
-  }
-});
-$("players-list").addEventListener("focusout", function(e){
-  if(!e.target.matches("[data-name-input]")) return;
-  var id = Number(e.target.dataset.nameInput);
-  /* Escで閉じた後や保存ボタン経由の二重実行を避ける */
-  if(editingId !== id) return;
-  renamePlayer(id, e.target.value);
-});
-/* NO MORE ENTRY は2回押しで確定。取り消しも同じ */
-$("no-more-entry").addEventListener("click", function(){
-  if(entryClosed() || !alivePlayers().length) return;
-  if(!noMoreArmed){
-    noMoreArmed = true;
-    clearTimeout(noMoreArmTimer);
-    noMoreArmTimer = setTimeout(function(){ noMoreArmed = false; renderEntryClose(); }, 4000);
-    renderEntryClose();
-    toast("締め切ると追加・REBUYができなくなります。よければもう一度押してください");
-    return;
-  }
-  disarmEntryClose();
-  closeEntries();
-});
-$("cancel-no-more-entry").addEventListener("click", function(){
-  if(!entryClosed()) return;
-  if(!cancelCloseArmed){
-    cancelCloseArmed = true;
-    clearTimeout(cancelCloseArmTimer);
-    cancelCloseArmTimer = setTimeout(function(){
-      cancelCloseArmed = false; renderEntryClose();
-    }, 4000);
-    renderEntryClose();
-    return;
-  }
-  disarmEntryClose();
-  cancelCloseEntries();
-});
-$("clear-players").addEventListener("click", function(){
-  armButton(this, "全員削除", function(){
-    state.players = []; state.tables = []; state.noMoreEntry = null;
-    state.finishOrder = []; state.timer.addons = 0; disarmEntryClose();
-    state.nextNo = 1; editingId = null; closeNewTablePanel();
-    syncAutoCounts(); save(); renderAll();
-    toast("参加者を全員削除しました");
-  });
-});
-
-/* 席決め */
-$("seats-per-table").addEventListener("change", function(){
-  state.seatsPerTable = Math.min(10, Math.max(2, Number(this.value)||9));
-  save(); renderAll();
-});
-/* 全員で抽選: 登録者全員を配席し直す。BUSTはリセットされる（開始時用）。
-   BUSTがいる間は誤操作で復活させないよう、2回押しで確定させる */
-$("draw-all").addEventListener("click", function(){
-  if(entryClosed()){
-    toast("NO MORE ENTRY後は全員抽選できません。先にNO MORE ENTRYを取り消してください");
-    return;
-  }
-  var bustedN = state.players.length - alivePlayers().length;
-  if(bustedN > 0 && !drawAllArmed){
-    drawAllArmed = true;
-    clearTimeout(drawAllTimer);
-    drawAllTimer = setTimeout(function(){ drawAllArmed = false; renderSeats(); }, 4000);
-    renderSeats();
-    toast("BUST・REBUY回数がリセットされます。よければもう一度押してください");
-    return;
-  }
-  disarmDrawAll();
-  closeNewTablePanel();
-  state.players.forEach(function(p){ p.busted = false; p.rebuys = 0; p.busts = 0; p.addons = 0; });
-  state.timer.addons = 0;
-  syncAutoCounts();
-  var tables = drawSeats(state.players);
-  if(tables) toast("全員" + state.players.length + "人を" + tables + "テーブルに配席しました" +
-    (bustedN > 0 ? "（BUST・REBUYをリセット）" : ""));
-});
-/* 未配席を配席: 席のない人だけを、今の席は動かさず空いているテーブルへ入れる */
-$("draw-unseated").addEventListener("click", function(){
-  disarmDrawAll();
-  seatUnseated();
-});
-/* 新しいテーブル: 移動する人を選ぶパネルを開く */
-$("open-new-table").addEventListener("click", openNewTablePanel);
-$("new-table-panel").addEventListener("click", function(e){
-  if(e.target.closest("#draw-movers")) drawMovers();
-  else if(e.target.closest("#cancel-new-table")){ closeNewTablePanel(); renderSeats(); }
-  else if(e.target.closest("#confirm-new-table")) seatMoversOnNewTable();
-});
-$("new-table-panel").addEventListener("change", function(e){
-  var check = e.target.closest("[data-mover]");
-  if(!check) return;
-  var id = Number(check.dataset.mover);
-  if(check.checked) moverSelection[id] = true;
-  else delete moverSelection[id];
-  renderSeats();
-});
-$("move-cancel-btn").addEventListener("click", function(){
-  seatMove = null;
-  renderSeats();
-});
-$("tables-view").addEventListener("click", function(e){
-  var smBtn = e.target.closest("[data-sm]");
-  if(smBtn){
-    if(smBtn.disabled || seatMenuId == null) return;
-    var id = seatMenuId, act = smBtn.dataset.sm;
-    if(act === "close"){ seatMenuId = null; renderSeats(); }
-    else if(act === "move"){ seatMove = {playerId:id}; seatMenuId = null; renderSeats(); }
-    else if(act === "bust"){ toggleBust(id); }
-    else if(act === "addon"){ addAddon(id); }
-    else if(act === "leave"){ seatMenuId = null; leaveSeat(id); }
-    return;
-  }
-  var dest = e.target.closest("[data-move-to]");
-  if(dest && seatMove){
-    var parts = dest.dataset.moveTo.split(":");
-    movePlayerTo(seatMove.playerId, Number(parts[0]), Number(parts[1]));
-    return;
-  }
-  var pl = e.target.closest("[data-seat-player]");
-  if(pl){
-    var pid = Number(pl.dataset.seatPlayer);
-    if(seatMove){ seatMove = {playerId:pid}; }
-    else seatMenuId = seatMenuId === pid ? null : pid;
-    renderSeats();
-    return;
-  }
-  var leaveBtn = e.target.closest("[data-leave-seat]");
-  if(leaveBtn){ leaveSeat(Number(leaveBtn.dataset.leaveSeat)); return; }
-  var btn = e.target.closest("[data-bust]");
-  if(btn) toggleBust(Number(btn.dataset.bust));
-});
-
-/* タイマー */
-syncSoundSettingsUI();
-$("tm-play").addEventListener("click", toggleTimerPlay);
-if($("mini-timer-play"))$("mini-timer-play").addEventListener("click", toggleTimerPlay);
-if($("mini-timer-open"))$("mini-timer-open").addEventListener("click", function(){
-  document.querySelector('nav.tabs button[data-tab="timer"]').click();
-});
-if($("tm-sound-enabled"))$("tm-sound-enabled").addEventListener("change", function(){
-  var s = readSoundSettings();
-  s.enabled = this.checked;
-  saveSoundSettings(s);
-  if(s.enabled) unlockTimerAudio();
-});
-if($("tm-sound-warn1m"))$("tm-sound-warn1m").addEventListener("change", function(){
-  var s = readSoundSettings();
-  s.warn1m = this.checked;
-  saveSoundSettings(s);
-  if(s.warn1m) unlockTimerAudio();
-});
-if($("tm-sound-volume"))$("tm-sound-volume").addEventListener("input", function(){
-  var s = readSoundSettings();
-  s.volume = Math.min(1, Math.max(0, Number(this.value) / 100));
-  saveSoundSettings(s);
-  if($("tm-sound-volume-val")) $("tm-sound-volume-val").textContent = Math.round(s.volume * 100) + "%";
-});
-if($("tm-sound-test"))$("tm-sound-test").addEventListener("click", function(){
-  unlockTimerAudio();
-  var prev = readSoundSettings();
-  if(!prev.enabled){
-    toast("通知音がオフになっています。オンにしてお試しください");
-    return;
-  }
-  playTimerSound("level", false);
-});
-if($("tm-minus-1m"))$("tm-minus-1m").addEventListener("click", function(){
-  adjustTimerRemainMs(-60000);
-});
-if($("tm-plus-1m"))$("tm-plus-1m").addEventListener("click", function(){
-  adjustTimerRemainMs(60000);
-});
-if($("tm-set-time-btn"))$("tm-set-time-btn").addEventListener("click", function(){
-  var inp = $("tm-set-time");
-  if(inp && setTimerRemainFromInput(inp.value)) inp.value = "";
-});
-if($("tm-set-time"))$("tm-set-time").addEventListener("keydown", function(e){
-  if(e.key === "Enter"){
-    e.preventDefault();
-    if(setTimerRemainFromInput(this.value)) this.value = "";
-  }
-});
-if($("tm-fullscreen-btn"))$("tm-fullscreen-btn").addEventListener("click", function(){
-  toggleBoardFullscreen($("tm-board"));
-});
-if($("tm-start-at-apply"))$("tm-start-at-apply").addEventListener("click", function(){
-  var inp = $("tm-start-at");
-  if(!inp || !inp.value){
-    toast("開始予定時刻を入力してください");
-    return;
-  }
-  var ms = new Date(inp.value).getTime();
-  if(!Number.isFinite(ms)){
-    toast("開始予定時刻の形式を確認してください");
-    return;
-  }
-  if(state.timer.running){
-    toast("タイマー進行中は開始予定時刻を設定できません。停止してリセットしてから設定してください");
-    return;
-  }
-  state.timer.scheduledStartAt = ms;
-  state.timer.autoStart = !!($("tm-auto-start") && $("tm-auto-start").checked);
-  save(); renderTimer();
-  toast("開始予定時刻を " + fmtDateTimeLabel(ms) + " に設定しました");
-});
-if($("tm-start-at-clear"))$("tm-start-at-clear").addEventListener("click", function(){
-  state.timer.scheduledStartAt = null;
-  if($("tm-start-at")) $("tm-start-at").value = "";
-  save(); renderTimer();
-  toast("開始予定時刻を解除しました");
-});
-if($("tm-auto-start"))$("tm-auto-start").addEventListener("change", function(){
-  state.timer.autoStart = !!this.checked;
-  save(); renderTimer();
-});
-/* タイマー用キーボードショートカット (#69) */
-document.addEventListener("keydown", function(e){
-  var modal = $("timer-confirm-modal");
-  var modalOpen = !!(modal && !modal.hidden);
-  if(e.key === "Escape"){
-    if(modalOpen){
-      e.preventDefault();
-      var onCancel = timerConfirmHandlers && timerConfirmHandlers.onCancel;
-      closeTimerConfirm();
-      if(typeof onCancel === "function") onCancel();
-      return;
-    }
-    var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
-    if(nativeFs || activeFallbackFsBoard){
-      e.preventDefault();
-      exitBoardFullscreen();
-    }
-    return;
-  }
-  if(modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
-  var target = e.target;
-  var tag = target && target.tagName ? target.tagName.toUpperCase() : "";
-  if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)){
-    return;
-  }
-  if(e.key === "f" || e.key === "F"){
-    e.preventDefault();
-    toggleBoardFullscreen(IS_CHILD ? $("child-board") : $("tm-board"));
-    return;
-  }
-  if(IS_CHILD) return;
-  if(tag === "BUTTON" || tag === "A") return;
-  if(e.key === " " || e.code === "Space"){
-    e.preventDefault();
-    toggleTimerPlay();
-    return;
-  }
-  if(e.key === "ArrowLeft" || e.key === "ArrowRight"){
-    e.preventDefault();
-    var eff = timerEffective(Date.now());
-    var delta = e.key === "ArrowLeft" ? -1 : 1;
-    var nextIdx = Math.max(0, Math.min(state.timer.levels.length - 1, eff.idx + delta));
-    if(nextIdx === eff.idx) return;
-    var nextLabel = formatTimerLevelLabel(state.timer.levels, nextIdx);
-    openTimerConfirm({
-      title: delta < 0 ? "前のレベルに戻りますか？" : "次のレベルへ進みますか？",
-      body: formatTimerLevelLabel(state.timer.levels, eff.idx) + " から " + nextLabel + " へ移動します。",
-      okLabel: delta < 0 ? "前のレベルへ" : "次のレベルへ",
-      onOk: function(){ timerGoto(nextIdx, false); }
-    });
-  }
-});
-$("tm-next-btn").addEventListener("click", function(){
-  timerGoto(timerEffective(Date.now()).idx + 1, false);
-});
-$("tm-prev").addEventListener("click", function(){
-  timerGoto(timerEffective(Date.now()).idx - 1, false);
-});
-$("tm-reset").addEventListener("click", function(){
-  timerGoto(timerEffective(Date.now()).idx, false);
-});
-$("tm-jump").addEventListener("change", function(){
-  tmJumpManual = true;
-});
-$("tm-jump-btn").addEventListener("click", function(){
-  var targetIdx = Number($("tm-jump").value);
-  if(isNaN(targetIdx) || targetIdx < 0 || targetIdx >= state.timer.levels.length) return;
-  var now = Date.now();
-  var eff = timerEffective(now);
-  var targetLabel = formatTimerLevelLabel(state.timer.levels, targetIdx);
-  var targetDur = fmtTimerClock(timerLevelDurMs(targetIdx));
-  if(isTimerInProgress(now)){
-    var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
-    openTimerConfirm({
-      title: "指定レベルから開始しますか？",
-      body: "現在の " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）から " +
-        targetLabel + " へ移動します。残り時間は最初から（" + targetDur + "）になります。",
-      okLabel: "このレベルで開始",
-      onOk: function(){ timerGoto(targetIdx, true); }
-    });
-    return;
-  }
-  timerGoto(targetIdx, true);
-});
-/* 保存済みストラクチャーの選択: 進行中／途中停止中は確認モーダルを表示（#12） */
-$("tm-structure-select").addEventListener("change", function(){
-  var sel = this;
-  var sv = savedById(sel.value);
-  if(!sv) return;
-  var prevId = state.timer.appliedStructureId || "";
-  var now = Date.now();
-  if(!isTimerInProgress(now)){
-    applySavedStructure(sv, false);
-    return;
-  }
-  var eff = timerEffective(now);
-  var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
-  openTimerConfirm({
-    title: "ストラクチャーを切り替えますか？",
-    body: "現在 " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）です。「" + sv.name +
-      "」を最初から適用すると、レベル1の停止状態にリセットされます。",
-    okLabel: "最初から適用する",
-    okDanger: true,
-    altLabel: "今のレベルを保って切り替える",
-    onOk: function(){ applySavedStructure(sv, false); },
-    onAlt: function(){ applySavedStructure(sv, true); },
-    onCancel: function(){
-      if(prevId && savedById(prevId)) sel.value = prevId;
-      else renderTimerStructure();
-    }
-  });
-});
-$("tm-structure-undo-btn").addEventListener("click", restoreStructureUndo);
-$("tm-structure-undo-dismiss").addEventListener("click", hideStructureUndoBanner);
-$("timer-confirm-ok").addEventListener("click", function(){
-  var h = timerConfirmHandlers;
-  closeTimerConfirm();
-  if(h && typeof h.onOk === "function") h.onOk();
-});
-$("timer-confirm-alt").addEventListener("click", function(){
-  var h = timerConfirmHandlers;
-  closeTimerConfirm();
-  if(h && typeof h.onAlt === "function") h.onAlt();
-});
-$("timer-confirm-cancel").addEventListener("click", function(){
-  var h = timerConfirmHandlers;
-  closeTimerConfirm();
-  if(h && typeof h.onCancel === "function") h.onCancel();
-});
-$("timer-confirm-modal").addEventListener("click", function(e){
-  if(e.target !== this) return;
-  var h = timerConfirmHandlers;
-  closeTimerConfirm();
-  if(h && typeof h.onCancel === "function") h.onCancel();
-});
-$("tm-edit-structure").addEventListener("click", function(){
-  document.querySelector('nav.tabs button[data-tab="structure"]').click();
-});
-$("tournament-name-input").addEventListener("input", function(){
-  state.tournamentName = this.value;
-  state.tournamentNameManual = !!this.value.trim();
-  save();
-  renderTimer();
-  syncTournamentNameUI();
-});
-$("tournament-name-input").addEventListener("change", function(){
-  state.tournamentName = this.value.trim();
-  state.tournamentNameManual = !!state.tournamentName;
-  this.value = state.tournamentName;
-  save();
-  renderTimer();
-  syncTournamentNameUI();
-});
-$("tournament-name-input").addEventListener("keydown", function(e){
-  if(e.key === "Enter") this.blur();
-});
-/* ペイアウト */
-/* 打っている途中から配分金額を更新する */
-$("po-pool-input").addEventListener("input", function(){
-  state.payout.pool = Math.max(0, Number(this.value)||0);
-  save(); renderStats(); renderPayout(); renderResults();
-});
-$("po-pool-input").addEventListener("change", function(){
-  state.payout.pool = Math.max(0, Number(this.value)||0);
-  save(); renderAll();
-});
-$("po-pool-input").addEventListener("keydown", function(e){
-  if(e.key === "Enter") this.blur();
-});
-$("po-paid").addEventListener("change", function(){
-  state.payout.paidPlaces = Math.max(1, Number(this.value)||1);
-  state.payout.paidManual = true;
-  refreshPayoutPercents(); save(); renderAll();
-});
-$("po-round").addEventListener("change", function(){
-  state.payout.roundUnit = Number(this.value)||1;
-  save(); renderAll();
-});
-$("po-standard").addEventListener("click", function(){
-  state.payout.paidManual = false;
-  state.payout.percentsManual = false;
-  refreshPayoutPercents(); save(); renderAll();
-  toast("標準配分に戻しました");
-});
-$("copy-payout").addEventListener("click", function(){
-  var amounts = payoutAmounts();
-  var lines = ["賞金総額 " + yen(prizePool())];
-  state.payout.percents.forEach(function(pct,i){
-    lines.push((i+1) + "位\t" + pct + "%\t" + yen(amounts[i]||0));
-  });
-  copyText(lines.join("\n"), "配分表をコピーしました");
-});
-
-/* ストラクチャー（編集・生成・保存はここだけ） */
-$("saved-structures").addEventListener("click", function(e){
-  var editBtn = e.target.closest("[data-edit-structure]");
-  var dupBtn = e.target.closest("[data-duplicate-structure]");
-  var delBtn = e.target.closest("[data-delete-structure]");
-  if(editBtn){
-    var sv = savedById(editBtn.dataset.editStructure);
-    if(!sv) return;
-    if(state.structureEditor.id === sv.id && !editorDirty()){
-      toast("「" + sv.name + "」を編集中です");
-      return;
-    }
-    /* 未保存の下書きを上書きで消さないよう、2回押しで読み込む */
-    if(editorDirty() && pendingLoadId !== sv.id){
-      pendingLoadId = sv.id;
-      clearTimeout(pendingLoadTimer);
-      pendingLoadTimer = setTimeout(function(){ pendingLoadId = null; }, 4000);
-      toast("未保存の変更があります。もう一度「編集」を押すと「" + sv.name + "」を読み込みます");
-      return;
-    }
-    pendingLoadId = null;
-    var keepPlayers = state.structureEditor.gen.playerCount;
-    var keepManual = state.structureEditor.gen.playersManual;
-    state.structureEditor = editorFromSaved(sv, keepPlayers, keepManual);
-    save(); renderAll(); renderStructureEditor(true);
-    toast("「" + sv.name + "」を読み込みました");
-  }else if(dupBtn){
-    var src = savedById(dupBtn.dataset.duplicateStructure);
-    if(!src) return;
-    var srcGen = src.gen || defaultGenParams();
-    var copy = {
-      id: newStructureId(state.savedStructures),
-      name: uniqueStructureName(state.savedStructures, src.name + " コピー"),
-      stack: src.stack, addonChips: src.addonChips, addonUntil: src.addonUntil,
-      gen: {levelMin:srcGen.levelMin || 30, targetHours:srcGen.targetHours || 6,
-            breakEvery:srcGen.breakEvery || 4,
-            breakMin:srcGen.breakMin != null ? srcGen.breakMin : 10},
-      levels: cloneLevels(src.levels)
-    };
-    state.savedStructures.push(copy);
-    save(); renderAll();
-    toast("「" + copy.name + "」を作りました");
-  }else if(delBtn){
-    var target = savedById(delBtn.dataset.deleteStructure);
-    if(!target) return;
-    if(pendingDeleteId !== target.id){
-      pendingDeleteId = target.id;
-      clearTimeout(pendingDeleteTimer);
-      pendingDeleteTimer = setTimeout(function(){
-        pendingDeleteId = null; renderSavedStructures();
-      }, 4000);
-      renderSavedStructures();
-      return;
-    }
-    clearTimeout(pendingDeleteTimer);
-    pendingDeleteId = null;
-    state.savedStructures = state.savedStructures.filter(function(x){ return x.id !== target.id; });
-    /* 編集中・適用中の内容自体は残す（下書きは未保存、タイマーはそのまま） */
-    if(state.structureEditor.id === target.id) state.structureEditor.id = null;
-    if(state.timer.appliedStructureId === target.id){
-      state.timer.appliedStructureId = null;
-      state.timer.appliedStructureName = target.name;
-    }
-    save(); renderAll(); renderStructureEditor(true);
-    toast("「" + target.name + "」を削除しました");
-  }
-});
-$("ed-new").addEventListener("click", function(){
-  if(editorDirty() && pendingLoadId !== "__new__"){
-    pendingLoadId = "__new__";
-    clearTimeout(pendingLoadTimer);
-    pendingLoadTimer = setTimeout(function(){ pendingLoadId = null; }, 4000);
-    toast("未保存の変更があります。もう一度押すと新規作成します");
-    return;
-  }
-  pendingLoadId = null;
-  var keepPlayers = state.structureEditor.gen.playerCount;
-  var keepManual = state.structureEditor.gen.playersManual;
-  state.structureEditor = {
-    id: null, name: "", stack: 300, addonChips: 300, addonUntil: 0,
-    gen: {playerCount: keepPlayers, playersManual: keepManual,
-          levelMin:30, targetHours:6, breakEvery:4, breakMin:10,
-          startBB:150, minChip:1},
-    chips: [],
-    levels: [[30,1,2,2,0]]
-  };
-  save(); renderAll(); renderStructureEditor(true);
-  $("ed-name").focus();
-  toast("新しいストラクチャーを編集中です。生成するか、レベルを足して名前をつけて保存してください");
-});
-/* 下書きの欄は入力のたびに下書きへ写す（保存は明示操作） */
-$("ed-name").addEventListener("input", function(){
-  state.structureEditor.name = this.value;
-  save(); renderEditorMeta();
-});
-[["ed-stack","stack"],["ed-addon-chips","addonChips"]].forEach(function(pair){
-  $(pair[0]).addEventListener("input", function(){
-    state.structureEditor[pair[1]] = Math.max(0, Number(this.value)||0);
-    save(); renderEditorMeta();
-  });
-});
-$("ed-addon-until").addEventListener("change", function(){
-  state.structureEditor.addonUntil = Number(this.value)||0;
-  save(); renderEditorMeta();
-});
-[["gen-level-min","levelMin"],["gen-target-hours","targetHours"],
- ["gen-break-every","breakEvery"],["gen-break-min","breakMin"],
- ["gen-start-bb","startBB"],["gen-min-chip","minChip"]].forEach(function(pair){
-  $(pair[0]).addEventListener("input", function(){
-    state.structureEditor.gen[pair[1]] = Number(this.value)||0;
-    save(); renderEditorMeta();
-  });
-});
-$("gen-players").addEventListener("input", function(){
-  state.structureEditor.gen.playerCount = Math.max(0, Number(this.value)||0);
-  state.structureEditor.gen.playersManual = true;
-  save(); renderEditorMeta();
-});
-$("generate-structure").addEventListener("click", generateStructure);
-/* レベル表の編集: 値・種別・並び替え・削除 */
-$("ed-struct-body").addEventListener("input", function(e){
-  var inp = e.target.closest("input[data-col]");
-  if(!inp) return;
-  var idx = Number(inp.dataset.idx), col = Number(inp.dataset.col);
-  var row = state.structureEditor.levels[idx];
-  if(!row) return;
-  row[col] = Math.max(0, Number(inp.value)||0);
-  /* BBを入力すると ANTE に同じ値が自動で入る（逆はしない） */
-  if(col === 2){
-    row[3] = row[2];
-    var ante = inp.closest("tr").querySelector('input[data-col="3"]');
-    if(ante) ante.value = inp.value;
-  }
-  save(); renderEditorMeta();
-});
-$("ed-struct-body").addEventListener("click", function(e){
-  var ed = state.structureEditor;
-  var kindBtn = e.target.closest("[data-kind]");
-  if(kindBtn){
-    var kIdx = Number(kindBtn.dataset.kind);
-    /* ブレイクにしてもブラインド値は下書きに残し、戻したら復活する。
-       保存・適用時にブレイク行は0に正規化される */
-    ed.levels[kIdx][4] = ed.levels[kIdx][4] === 1 ? 0 : 1;
-    save(); renderAll(); renderStructureEditor(true);
-    return;
-  }
-  var opBtn = e.target.closest("[data-op]");
-  if(!opBtn || opBtn.disabled) return;
-  var idx = Number(opBtn.dataset.idx), op = opBtn.dataset.op;
-  if(op === "del"){
-    if(ed.levels.length <= 1) return;
-    ed.levels.splice(idx, 1);
-  }else{
-    var swap = op === "up" ? idx - 1 : idx + 1;
-    if(swap < 0 || swap >= ed.levels.length) return;
-    var tmp = ed.levels[idx];
-    ed.levels[idx] = ed.levels[swap];
-    ed.levels[swap] = tmp;
-  }
-  save(); renderAll(); renderStructureEditor(true);
-});
-if($("ed-add-chip"))$("ed-add-chip").addEventListener("click", function(){
-  if(!Array.isArray(state.structureEditor.chips)) state.structureEditor.chips = [];
-  if(state.structureEditor.chips.length >= 20){
-    toast("チップは最大20種類まで登録できます");
-    return;
-  }
-  var defaults = [
-    {color:"#f2f2f2",colorName:"白",value:100},
-    {color:"#d94545",colorName:"赤",value:500},
-    {color:"#2d8a5b",colorName:"緑",value:1000},
-    {color:"#2c6fb8",colorName:"青",value:5000},
-    {color:"#2b2b2b",colorName:"黒",value:10000}
-  ];
-  var preset = defaults[state.structureEditor.chips.length] || {color:"#888888",colorName:"",value:25000};
-  state.structureEditor.chips.push({color:preset.color,colorName:preset.colorName,value:preset.value});
-  save(); renderEditorMeta(); renderStructureEditor(true);
-});
-if($("ed-chips-body")){
-  $("ed-chips-body").addEventListener("input", function(e){
-    var idxAttr = e.target.dataset && e.target.dataset.chipIdx;
-    var field = e.target.dataset && e.target.dataset.chipField;
-    if(idxAttr === undefined || !field) return;
-    var idx = Number(idxAttr);
-    var chips = state.structureEditor.chips || [];
-    if(!chips[idx]) return;
-    if(field === "color") chips[idx].color = e.target.value;
-    else if(field === "colorName") chips[idx].colorName = e.target.value.slice(0, 20);
-    else if(field === "value") chips[idx].value = Math.max(0, Number(e.target.value) || 0);
-    save(); renderEditorMeta();
-  });
-  $("ed-chips-body").addEventListener("click", function(e){
-    var btn = e.target.closest("[data-chip-del]");
-    if(!btn) return;
-    var idx = Number(btn.dataset.chipDel);
-    if(!Array.isArray(state.structureEditor.chips)) return;
-    state.structureEditor.chips.splice(idx, 1);
-    save(); renderEditorMeta(); renderStructureEditor(true);
-  });
-}
-$("ed-add-level").addEventListener("click", function(){
-  var levels = state.structureEditor.levels;
-  var last = null;
-  for(var i=levels.length-1;i>=0;i--){ if(levels[i][4] !== 1){ last = levels[i]; break; } }
-  var lastBb = last ? Math.max(1, Number(last[2])||1) : 2;
-  var nextSb = Math.max(1, Math.round(lastBb/2));
-  var nextBb = lastBb * 2;
-  levels.push(last ? [last[0], nextSb, nextBb, nextBb, 0] : [30,1,2,2,0]);
-  save(); renderAll(); renderStructureEditor(true);
-});
-$("ed-add-break").addEventListener("click", function(){
-  state.structureEditor.levels.push([10,0,0,0,1]);
-  save(); renderAll(); renderStructureEditor(true);
-});
-document.querySelectorAll(".ed-save-btn").forEach(function(b){
-  b.addEventListener("click", function(){ saveEditorStructure(false); });
-});
-$("copy-structure").addEventListener("click", function(){
-  var ed = state.structureEditor;
-  var lines = [(ed.name.trim() || "ストラクチャー") + " / スタートスタック " + ed.stack,
-               "Lv\tSB/BB/BB Ante\t時間\t開始"];
-  var clock = 0, playNo = 0;
-  ed.levels.forEach(function(l){
-    if(l[4] === 1) lines.push("BREAK\t\t" + l[0] + "分\t" + fmtClock(clock));
-    else lines.push((++playNo) + "\t" + fmtBlind(l[1]) + "/" + fmtBlind(l[2]) + "/" +
-      fmtBlind(l[3]) + "\t" + l[0] + "分\t" + fmtClock(clock));
-    clock += Number(l[0])||0;
-  });
-  copyText(lines.join("\n"), "ブラインド表をコピーしました");
-});
-
-/* 結果: 下位からタップして記録 */
-$("results-candidates").addEventListener("click", function(e){
-  var btn = e.target.closest("[data-place]");
-  if(!btn) return;
-  recordFinish(Number(btn.dataset.place));
-});
-$("undo-result").addEventListener("click", undoFinish);
-$("clear-results").addEventListener("click", function(){
-  armButton(this, "全て消す", function(){
-    resetFinishes(); save(); renderAll();
-    toast("順位記録を消しました（次は" + nextPlace() + "位）");
-  });
-});
-$("copy-results").addEventListener("click", function(){
-  if(!entryClosed()){ toast("NO MORE ENTRY後に記録できます"); return; }
-  var amounts = payoutAmounts();
-  var lines = recordedPlaces().map(function(r){
-    var p = playerById(r.id);
-    return r.place + "位\t" + (p ? displayName(p) : "?") +
-      (amounts[r.place-1] ? "\t" + yen(amounts[r.place-1]) : "");
-  });
-  var aliveN = state.noMoreEntry.aliveIds.length;
-  (state.noMoreEntry.preBustedIds || []).forEach(function(id){
-    var p = playerById(id);
-    lines.push((aliveN+1) + "位以下\t" + (p ? displayName(p) : "?"));
-  });
-  if(!lines.length){ toast("結果がまだありません"); return; }
-  copyText(lines.join("\n"), "結果をコピーしました");
-});
-
-/* 起動時: 人数欄の自動追随を反映して描画 */
-syncAutoCounts();
-renderAll();
-setInterval(renderTimer, 250);
 
 /* ================================================================
    子タイマー同期（poker-timer方式）
@@ -6371,7 +4543,7 @@ setInterval(renderTimer, 250);
 var roomParam = new URLSearchParams(location.search).get("room");
 var pkParam = new URLSearchParams(location.search).get("pk");
 var syncVersionParam = new URLSearchParams(location.search).get("sync");
-var IS_CHILD = !!roomParam;
+export var IS_CHILD = !!roomParam;
 var childRoomCode = roomParam || "";
 var childPubKeyParam = pkParam || "";
 var childSecretParam = new URLSearchParams(location.hash.slice(1)).get("key") || "";
@@ -6430,7 +4602,9 @@ function syncConfig(){
   if(validSecureSyncConfig(saved))return saved;
   return createSecureSyncConfig(!!saved,saved&&saved.tournamentName);
 }
-var childSync = syncConfig();
+/* 起動時に main.js が initChildSync() で読み込む */
+var childSync = null;
+export function initChildSync(){ childSync = syncConfig(); }
 var childPrivateKey = null;
 var syncEncryptionKey = null;
 var childPublishTimer = null;
@@ -6712,7 +4886,7 @@ async function publishChildNow(){
     childPublishInFlight=false;
   }
 }
-function scheduleChildPublish(){
+export function scheduleChildPublish(){
   if(IS_CHILD || storageWriteBlocked) return;
   clearTimeout(childPublishTimer);
   childPublishTimer = setTimeout(publishChildNow, 400);
@@ -7031,7 +5205,7 @@ function createChildRealtimeClient(){
     });
   }catch(e){return null;}
 }
-async function initChildMode(){
+export async function initChildMode(){
   var wrap=document.querySelector(".wrap");
   if(wrap)wrap.hidden=true;
   $("viewer-app").hidden=false;
@@ -7165,7 +5339,7 @@ function subscribeChildRealtimeChannel(){
   });
 }
 
-async function initParentSync(){
+export async function initParentSync(){
   try{
     await setupChildKeys();
     renderChildShare();
@@ -7195,7 +5369,7 @@ function trackInstallingWorker(worker){
     }
   });
 }
-function initServiceWorkerAndConnectivity(){
+export function initServiceWorkerAndConnectivity(){
   if($("app-update-apply")){
     $("app-update-apply").addEventListener("click",function(){
       if(!pendingWaitingSw){
@@ -7279,10 +5453,7 @@ function initServiceWorkerAndConnectivity(){
   });
 }
 
-if(IS_CHILD){
-  initChildMode();
-}else{
-  initParentSync();
+export function bindChildShareControls(){
   $("child-new-room").addEventListener("click",function(){
     openSaveForNewRoom();
   });
@@ -7299,8 +5470,713 @@ if(IS_CHILD){
     window.open(url,"_blank","noopener");
   });
 }
-if(!IS_CHILD){
-  initAppNavigation();
-  initAccount();
+
+export function bindControls(){
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState === "visible" && wakeLockWanted){
+      syncWakeLock(true);
+    }
+  });
+  document.addEventListener("fullscreenchange", syncFullscreenButtons);
+  document.addEventListener("webkitfullscreenchange", syncFullscreenButtons);
+
+  /* ================================================================
+     操作の配線
+     ================================================================ */
+  /* タブ切替 */
+  document.querySelectorAll("nav.tabs button").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      document.querySelectorAll("nav.tabs button").forEach(function(b){
+        b.setAttribute("aria-selected", b === btn ? "true" : "false");
+      });
+      document.querySelectorAll("section.panel").forEach(function(p){ p.classList.remove("on"); });
+      $("panel-" + btn.dataset.tab).classList.add("on");
+      window.scrollTo(0,0);
+    });
+  });
+
+  /* 参加者: 名前を入れてEnter（または追加ボタン）で1人ずつ追加 */
+  /* 追加ボタンを押しても入力欄のフォーカスを外さない。
+     外れてから focus() し直すと、iOSでキーボードは開いたまま
+     変換候補だけ出て入力欄に入らない状態になるため */
+  $("add-name-btn").addEventListener("mousedown", function(e){ e.preventDefault(); });
+  $("add-name-btn").addEventListener("click", addPlayerByName);
+  $("add-name").addEventListener("compositionstart", function(){ addNameComposing = true; });
+  $("add-name").addEventListener("compositionend", function(){ addNameComposing = false; });
+  $("add-name").addEventListener("blur", function(){ addNameComposing = false; });
+  $("add-name").addEventListener("keydown", function(e){
+    /* 日本語入力の変換確定Enterでは追加しない */
+    if(e.key === "Enter" && !e.isComposing && e.keyCode !== 229){
+      e.preventDefault();
+      addPlayerByName();
+    }
+  });
+  $("add-bulk").addEventListener("click", function(){
+    addPlayers($("bulk-names").value.split(/\r?\n/));
+    $("bulk-names").value = "";
+  });
+  $("players-list").addEventListener("click", function(e){
+    var assignBtn = e.target.closest("[data-assign-seat]");
+    if(assignBtn){ seatSinglePlayerRandom(Number(assignBtn.dataset.assignSeat)); return; }
+    var addonBtn = e.target.closest("[data-addon]");
+    if(addonBtn){ addAddon(Number(addonBtn.dataset.addon)); return; }
+    var leaveBtn = e.target.closest("[data-leave-seat]");
+    if(leaveBtn){ leaveSeat(Number(leaveBtn.dataset.leaveSeat)); return; }
+    var bustBtn = e.target.closest("[data-bust]");
+    if(bustBtn){ toggleBust(Number(bustBtn.dataset.bust)); return; }
+    var removeBtn = e.target.closest("[data-remove]");
+    if(removeBtn){ removePlayer(Number(removeBtn.dataset.remove)); return; }
+    var editBtn = e.target.closest("[data-edit-name]");
+    if(editBtn){ startEditName(Number(editBtn.dataset.editName)); return; }
+    var saveBtn = e.target.closest("[data-save-name]");
+    if(saveBtn){
+      var input = document.querySelector("[data-name-input]");
+      renamePlayer(Number(saveBtn.dataset.saveName), input ? input.value : "");
+    }
+  });
+  /* 保存ボタンは入力欄のフォーカスを奪わずに押せるようにする（blur保存との二重実行防止） */
+  $("players-list").addEventListener("mousedown", function(e){
+    if(e.target.closest("[data-save-name]")) e.preventDefault();
+  });
+  /* 編集中: Enter / フォーカスを外すと保存、Escで取り消し */
+  $("players-list").addEventListener("keydown", function(e){
+    if(!e.target.matches("[data-name-input]")) return;
+    /* 日本語入力の変換確定Enterでは保存しない */
+    if(e.key === "Enter" && !e.isComposing && e.keyCode !== 229){ e.target.blur(); }
+    else if(e.key === "Escape"){
+      editingId = null;
+      renderAll();
+    }
+  });
+  $("players-list").addEventListener("focusout", function(e){
+    if(!e.target.matches("[data-name-input]")) return;
+    var id = Number(e.target.dataset.nameInput);
+    /* Escで閉じた後や保存ボタン経由の二重実行を避ける */
+    if(editingId !== id) return;
+    renamePlayer(id, e.target.value);
+  });
+  /* NO MORE ENTRY は2回押しで確定。取り消しも同じ */
+  $("no-more-entry").addEventListener("click", function(){
+    if(entryClosed() || !alivePlayers().length) return;
+    if(!noMoreArmed){
+      noMoreArmed = true;
+      clearTimeout(noMoreArmTimer);
+      noMoreArmTimer = setTimeout(function(){ noMoreArmed = false; renderEntryClose(); }, 4000);
+      renderEntryClose();
+      toast("締め切ると追加・REBUYができなくなります。よければもう一度押してください");
+      return;
+    }
+    disarmEntryClose();
+    closeEntries();
+  });
+  $("cancel-no-more-entry").addEventListener("click", function(){
+    if(!entryClosed()) return;
+    if(!cancelCloseArmed){
+      cancelCloseArmed = true;
+      clearTimeout(cancelCloseArmTimer);
+      cancelCloseArmTimer = setTimeout(function(){
+        cancelCloseArmed = false; renderEntryClose();
+      }, 4000);
+      renderEntryClose();
+      return;
+    }
+    disarmEntryClose();
+    cancelCloseEntries();
+  });
+  $("clear-players").addEventListener("click", function(){
+    armButton(this, "全員削除", function(){
+      state.players = []; state.tables = []; state.noMoreEntry = null;
+      state.finishOrder = []; state.timer.addons = 0; disarmEntryClose();
+      state.nextNo = 1; editingId = null; closeNewTablePanel();
+      syncAutoCounts(); save(); renderAll();
+      toast("参加者を全員削除しました");
+    });
+  });
+
+  /* 席決め */
+  $("seats-per-table").addEventListener("change", function(){
+    state.seatsPerTable = Math.min(10, Math.max(2, Number(this.value)||9));
+    save(); renderAll();
+  });
+  /* 全員で抽選: 登録者全員を配席し直す。BUSTはリセットされる（開始時用）。
+     BUSTがいる間は誤操作で復活させないよう、2回押しで確定させる */
+  $("draw-all").addEventListener("click", function(){
+    if(entryClosed()){
+      toast("NO MORE ENTRY後は全員抽選できません。先にNO MORE ENTRYを取り消してください");
+      return;
+    }
+    var bustedN = state.players.length - alivePlayers().length;
+    if(bustedN > 0 && !drawAllArmed){
+      drawAllArmed = true;
+      clearTimeout(drawAllTimer);
+      drawAllTimer = setTimeout(function(){ drawAllArmed = false; renderSeats(); }, 4000);
+      renderSeats();
+      toast("BUST・REBUY回数がリセットされます。よければもう一度押してください");
+      return;
+    }
+    disarmDrawAll();
+    closeNewTablePanel();
+    state.players.forEach(function(p){ p.busted = false; p.rebuys = 0; p.busts = 0; p.addons = 0; });
+    state.timer.addons = 0;
+    syncAutoCounts();
+    var tables = drawSeats(state.players);
+    if(tables) toast("全員" + state.players.length + "人を" + tables + "テーブルに配席しました" +
+      (bustedN > 0 ? "（BUST・REBUYをリセット）" : ""));
+  });
+  /* 未配席を配席: 席のない人だけを、今の席は動かさず空いているテーブルへ入れる */
+  $("draw-unseated").addEventListener("click", function(){
+    disarmDrawAll();
+    seatUnseated();
+  });
+  /* 新しいテーブル: 移動する人を選ぶパネルを開く */
+  $("open-new-table").addEventListener("click", openNewTablePanel);
+  $("new-table-panel").addEventListener("click", function(e){
+    if(e.target.closest("#draw-movers")) drawMovers();
+    else if(e.target.closest("#cancel-new-table")){ closeNewTablePanel(); renderSeats(); }
+    else if(e.target.closest("#confirm-new-table")) seatMoversOnNewTable();
+  });
+  $("new-table-panel").addEventListener("change", function(e){
+    var check = e.target.closest("[data-mover]");
+    if(!check) return;
+    var id = Number(check.dataset.mover);
+    if(check.checked) moverSelection[id] = true;
+    else delete moverSelection[id];
+    renderSeats();
+  });
+  $("move-cancel-btn").addEventListener("click", function(){
+    seatMove = null;
+    renderSeats();
+  });
+  $("tables-view").addEventListener("click", function(e){
+    var smBtn = e.target.closest("[data-sm]");
+    if(smBtn){
+      if(smBtn.disabled || seatMenuId == null) return;
+      var id = seatMenuId, act = smBtn.dataset.sm;
+      if(act === "close"){ seatMenuId = null; renderSeats(); }
+      else if(act === "move"){ seatMove = {playerId:id}; seatMenuId = null; renderSeats(); }
+      else if(act === "bust"){ toggleBust(id); }
+      else if(act === "addon"){ addAddon(id); }
+      else if(act === "leave"){ seatMenuId = null; leaveSeat(id); }
+      return;
+    }
+    var dest = e.target.closest("[data-move-to]");
+    if(dest && seatMove){
+      var parts = dest.dataset.moveTo.split(":");
+      movePlayerTo(seatMove.playerId, Number(parts[0]), Number(parts[1]));
+      return;
+    }
+    var pl = e.target.closest("[data-seat-player]");
+    if(pl){
+      var pid = Number(pl.dataset.seatPlayer);
+      if(seatMove){ seatMove = {playerId:pid}; }
+      else seatMenuId = seatMenuId === pid ? null : pid;
+      renderSeats();
+      return;
+    }
+    var leaveBtn = e.target.closest("[data-leave-seat]");
+    if(leaveBtn){ leaveSeat(Number(leaveBtn.dataset.leaveSeat)); return; }
+    var btn = e.target.closest("[data-bust]");
+    if(btn) toggleBust(Number(btn.dataset.bust));
+  });
+
+  /* タイマー */
+  syncSoundSettingsUI();
+  $("tm-play").addEventListener("click", toggleTimerPlay);
+  if($("mini-timer-play"))$("mini-timer-play").addEventListener("click", toggleTimerPlay);
+  if($("mini-timer-open"))$("mini-timer-open").addEventListener("click", function(){
+    document.querySelector('nav.tabs button[data-tab="timer"]').click();
+  });
+  if($("tm-sound-enabled"))$("tm-sound-enabled").addEventListener("change", function(){
+    var s = readSoundSettings();
+    s.enabled = this.checked;
+    saveSoundSettings(s);
+    if(s.enabled) unlockTimerAudio();
+  });
+  if($("tm-sound-warn1m"))$("tm-sound-warn1m").addEventListener("change", function(){
+    var s = readSoundSettings();
+    s.warn1m = this.checked;
+    saveSoundSettings(s);
+    if(s.warn1m) unlockTimerAudio();
+  });
+  if($("tm-sound-volume"))$("tm-sound-volume").addEventListener("input", function(){
+    var s = readSoundSettings();
+    s.volume = Math.min(1, Math.max(0, Number(this.value) / 100));
+    saveSoundSettings(s);
+    if($("tm-sound-volume-val")) $("tm-sound-volume-val").textContent = Math.round(s.volume * 100) + "%";
+  });
+  if($("tm-sound-test"))$("tm-sound-test").addEventListener("click", function(){
+    unlockTimerAudio();
+    var prev = readSoundSettings();
+    if(!prev.enabled){
+      toast("通知音がオフになっています。オンにしてお試しください");
+      return;
+    }
+    playTimerSound("level", false);
+  });
+  if($("tm-minus-1m"))$("tm-minus-1m").addEventListener("click", function(){
+    adjustTimerRemainMs(-60000);
+  });
+  if($("tm-plus-1m"))$("tm-plus-1m").addEventListener("click", function(){
+    adjustTimerRemainMs(60000);
+  });
+  if($("tm-set-time-btn"))$("tm-set-time-btn").addEventListener("click", function(){
+    var inp = $("tm-set-time");
+    if(inp && setTimerRemainFromInput(inp.value)) inp.value = "";
+  });
+  if($("tm-set-time"))$("tm-set-time").addEventListener("keydown", function(e){
+    if(e.key === "Enter"){
+      e.preventDefault();
+      if(setTimerRemainFromInput(this.value)) this.value = "";
+    }
+  });
+  if($("tm-fullscreen-btn"))$("tm-fullscreen-btn").addEventListener("click", function(){
+    toggleBoardFullscreen($("tm-board"));
+  });
+  if($("tm-start-at-apply"))$("tm-start-at-apply").addEventListener("click", function(){
+    var inp = $("tm-start-at");
+    if(!inp || !inp.value){
+      toast("開始予定時刻を入力してください");
+      return;
+    }
+    var ms = new Date(inp.value).getTime();
+    if(!Number.isFinite(ms)){
+      toast("開始予定時刻の形式を確認してください");
+      return;
+    }
+    if(state.timer.running){
+      toast("タイマー進行中は開始予定時刻を設定できません。停止してリセットしてから設定してください");
+      return;
+    }
+    state.timer.scheduledStartAt = ms;
+    state.timer.autoStart = !!($("tm-auto-start") && $("tm-auto-start").checked);
+    save(); renderTimer();
+    toast("開始予定時刻を " + fmtDateTimeLabel(ms) + " に設定しました");
+  });
+  if($("tm-start-at-clear"))$("tm-start-at-clear").addEventListener("click", function(){
+    state.timer.scheduledStartAt = null;
+    if($("tm-start-at")) $("tm-start-at").value = "";
+    save(); renderTimer();
+    toast("開始予定時刻を解除しました");
+  });
+  if($("tm-auto-start"))$("tm-auto-start").addEventListener("change", function(){
+    state.timer.autoStart = !!this.checked;
+    save(); renderTimer();
+  });
+  /* タイマー用キーボードショートカット (#69) */
+  document.addEventListener("keydown", function(e){
+    var modal = $("timer-confirm-modal");
+    var modalOpen = !!(modal && !modal.hidden);
+    if(e.key === "Escape"){
+      if(modalOpen){
+        e.preventDefault();
+        var onCancel = timerConfirmHandlers && timerConfirmHandlers.onCancel;
+        closeTimerConfirm();
+        if(typeof onCancel === "function") onCancel();
+        return;
+      }
+      var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+      if(nativeFs || activeFallbackFsBoard){
+        e.preventDefault();
+        exitBoardFullscreen();
+      }
+      return;
+    }
+    if(modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+    var target = e.target;
+    var tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+    if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)){
+      return;
+    }
+    if(e.key === "f" || e.key === "F"){
+      e.preventDefault();
+      toggleBoardFullscreen(IS_CHILD ? $("child-board") : $("tm-board"));
+      return;
+    }
+    if(IS_CHILD) return;
+    if(tag === "BUTTON" || tag === "A") return;
+    if(e.key === " " || e.code === "Space"){
+      e.preventDefault();
+      toggleTimerPlay();
+      return;
+    }
+    if(e.key === "ArrowLeft" || e.key === "ArrowRight"){
+      e.preventDefault();
+      var eff = timerEffective(Date.now());
+      var delta = e.key === "ArrowLeft" ? -1 : 1;
+      var nextIdx = Math.max(0, Math.min(state.timer.levels.length - 1, eff.idx + delta));
+      if(nextIdx === eff.idx) return;
+      var nextLabel = formatTimerLevelLabel(state.timer.levels, nextIdx);
+      openTimerConfirm({
+        title: delta < 0 ? "前のレベルに戻りますか？" : "次のレベルへ進みますか？",
+        body: formatTimerLevelLabel(state.timer.levels, eff.idx) + " から " + nextLabel + " へ移動します。",
+        okLabel: delta < 0 ? "前のレベルへ" : "次のレベルへ",
+        onOk: function(){ timerGoto(nextIdx, false); }
+      });
+    }
+  });
+  $("tm-next-btn").addEventListener("click", function(){
+    timerGoto(timerEffective(Date.now()).idx + 1, false);
+  });
+  $("tm-prev").addEventListener("click", function(){
+    timerGoto(timerEffective(Date.now()).idx - 1, false);
+  });
+  $("tm-reset").addEventListener("click", function(){
+    timerGoto(timerEffective(Date.now()).idx, false);
+  });
+  $("tm-jump").addEventListener("change", function(){
+    tmJumpManual = true;
+  });
+  $("tm-jump-btn").addEventListener("click", function(){
+    var targetIdx = Number($("tm-jump").value);
+    if(isNaN(targetIdx) || targetIdx < 0 || targetIdx >= state.timer.levels.length) return;
+    var now = Date.now();
+    var eff = timerEffective(now);
+    var targetLabel = formatTimerLevelLabel(state.timer.levels, targetIdx);
+    var targetDur = fmtTimerClock(timerLevelDurMs(targetIdx));
+    if(isTimerInProgress(now)){
+      var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
+      openTimerConfirm({
+        title: "指定レベルから開始しますか？",
+        body: "現在の " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）から " +
+          targetLabel + " へ移動します。残り時間は最初から（" + targetDur + "）になります。",
+        okLabel: "このレベルで開始",
+        onOk: function(){ timerGoto(targetIdx, true); }
+      });
+      return;
+    }
+    timerGoto(targetIdx, true);
+  });
+  /* 保存済みストラクチャーの選択: 進行中／途中停止中は確認モーダルを表示（#12） */
+  $("tm-structure-select").addEventListener("change", function(){
+    var sel = this;
+    var sv = savedById(sel.value);
+    if(!sv) return;
+    var prevId = state.timer.appliedStructureId || "";
+    var now = Date.now();
+    if(!isTimerInProgress(now)){
+      applySavedStructure(sv, false);
+      return;
+    }
+    var eff = timerEffective(now);
+    var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
+    openTimerConfirm({
+      title: "ストラクチャーを切り替えますか？",
+      body: "現在 " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）です。「" + sv.name +
+        "」を最初から適用すると、レベル1の停止状態にリセットされます。",
+      okLabel: "最初から適用する",
+      okDanger: true,
+      altLabel: "今のレベルを保って切り替える",
+      onOk: function(){ applySavedStructure(sv, false); },
+      onAlt: function(){ applySavedStructure(sv, true); },
+      onCancel: function(){
+        if(prevId && savedById(prevId)) sel.value = prevId;
+        else renderTimerStructure();
+      }
+    });
+  });
+  $("tm-structure-undo-btn").addEventListener("click", restoreStructureUndo);
+  $("tm-structure-undo-dismiss").addEventListener("click", hideStructureUndoBanner);
+  $("timer-confirm-ok").addEventListener("click", function(){
+    var h = timerConfirmHandlers;
+    closeTimerConfirm();
+    if(h && typeof h.onOk === "function") h.onOk();
+  });
+  $("timer-confirm-alt").addEventListener("click", function(){
+    var h = timerConfirmHandlers;
+    closeTimerConfirm();
+    if(h && typeof h.onAlt === "function") h.onAlt();
+  });
+  $("timer-confirm-cancel").addEventListener("click", function(){
+    var h = timerConfirmHandlers;
+    closeTimerConfirm();
+    if(h && typeof h.onCancel === "function") h.onCancel();
+  });
+  $("timer-confirm-modal").addEventListener("click", function(e){
+    if(e.target !== this) return;
+    var h = timerConfirmHandlers;
+    closeTimerConfirm();
+    if(h && typeof h.onCancel === "function") h.onCancel();
+  });
+  $("tm-edit-structure").addEventListener("click", function(){
+    document.querySelector('nav.tabs button[data-tab="structure"]').click();
+  });
+  $("tournament-name-input").addEventListener("input", function(){
+    state.tournamentName = this.value;
+    state.tournamentNameManual = !!this.value.trim();
+    save();
+    renderTimer();
+    syncTournamentNameUI();
+  });
+  $("tournament-name-input").addEventListener("change", function(){
+    state.tournamentName = this.value.trim();
+    state.tournamentNameManual = !!state.tournamentName;
+    this.value = state.tournamentName;
+    save();
+    renderTimer();
+    syncTournamentNameUI();
+  });
+  $("tournament-name-input").addEventListener("keydown", function(e){
+    if(e.key === "Enter") this.blur();
+  });
+
+  /* ストラクチャー（編集・生成・保存はここだけ） */
+  $("saved-structures").addEventListener("click", function(e){
+    var editBtn = e.target.closest("[data-edit-structure]");
+    var dupBtn = e.target.closest("[data-duplicate-structure]");
+    var delBtn = e.target.closest("[data-delete-structure]");
+    if(editBtn){
+      var sv = savedById(editBtn.dataset.editStructure);
+      if(!sv) return;
+      if(state.structureEditor.id === sv.id && !editorDirty()){
+        toast("「" + sv.name + "」を編集中です");
+        return;
+      }
+      /* 未保存の下書きを上書きで消さないよう、2回押しで読み込む */
+      if(editorDirty() && pendingLoadId !== sv.id){
+        pendingLoadId = sv.id;
+        clearTimeout(pendingLoadTimer);
+        pendingLoadTimer = setTimeout(function(){ pendingLoadId = null; }, 4000);
+        toast("未保存の変更があります。もう一度「編集」を押すと「" + sv.name + "」を読み込みます");
+        return;
+      }
+      pendingLoadId = null;
+      var keepPlayers = state.structureEditor.gen.playerCount;
+      var keepManual = state.structureEditor.gen.playersManual;
+      state.structureEditor = editorFromSaved(sv, keepPlayers, keepManual);
+      save(); renderAll(); renderStructureEditor(true);
+      toast("「" + sv.name + "」を読み込みました");
+    }else if(dupBtn){
+      var src = savedById(dupBtn.dataset.duplicateStructure);
+      if(!src) return;
+      var srcGen = src.gen || defaultGenParams();
+      var copy = {
+        id: newStructureId(state.savedStructures),
+        name: uniqueStructureName(state.savedStructures, src.name + " コピー"),
+        stack: src.stack, addonChips: src.addonChips, addonUntil: src.addonUntil,
+        gen: {levelMin:srcGen.levelMin || 30, targetHours:srcGen.targetHours || 6,
+              breakEvery:srcGen.breakEvery || 4,
+              breakMin:srcGen.breakMin != null ? srcGen.breakMin : 10},
+        levels: cloneLevels(src.levels)
+      };
+      state.savedStructures.push(copy);
+      save(); renderAll();
+      toast("「" + copy.name + "」を作りました");
+    }else if(delBtn){
+      var target = savedById(delBtn.dataset.deleteStructure);
+      if(!target) return;
+      if(pendingDeleteId !== target.id){
+        pendingDeleteId = target.id;
+        clearTimeout(pendingDeleteTimer);
+        pendingDeleteTimer = setTimeout(function(){
+          pendingDeleteId = null; renderSavedStructures();
+        }, 4000);
+        renderSavedStructures();
+        return;
+      }
+      clearTimeout(pendingDeleteTimer);
+      pendingDeleteId = null;
+      state.savedStructures = state.savedStructures.filter(function(x){ return x.id !== target.id; });
+      /* 編集中・適用中の内容自体は残す（下書きは未保存、タイマーはそのまま） */
+      if(state.structureEditor.id === target.id) state.structureEditor.id = null;
+      if(state.timer.appliedStructureId === target.id){
+        state.timer.appliedStructureId = null;
+        state.timer.appliedStructureName = target.name;
+      }
+      save(); renderAll(); renderStructureEditor(true);
+      toast("「" + target.name + "」を削除しました");
+    }
+  });
+  $("ed-new").addEventListener("click", function(){
+    if(editorDirty() && pendingLoadId !== "__new__"){
+      pendingLoadId = "__new__";
+      clearTimeout(pendingLoadTimer);
+      pendingLoadTimer = setTimeout(function(){ pendingLoadId = null; }, 4000);
+      toast("未保存の変更があります。もう一度押すと新規作成します");
+      return;
+    }
+    pendingLoadId = null;
+    var keepPlayers = state.structureEditor.gen.playerCount;
+    var keepManual = state.structureEditor.gen.playersManual;
+    state.structureEditor = {
+      id: null, name: "", stack: 300, addonChips: 300, addonUntil: 0,
+      gen: {playerCount: keepPlayers, playersManual: keepManual,
+            levelMin:30, targetHours:6, breakEvery:4, breakMin:10,
+            startBB:150, minChip:1},
+      chips: [],
+      levels: [[30,1,2,2,0]]
+    };
+    save(); renderAll(); renderStructureEditor(true);
+    $("ed-name").focus();
+    toast("新しいストラクチャーを編集中です。生成するか、レベルを足して名前をつけて保存してください");
+  });
+  /* 下書きの欄は入力のたびに下書きへ写す（保存は明示操作） */
+  $("ed-name").addEventListener("input", function(){
+    state.structureEditor.name = this.value;
+    save(); renderEditorMeta();
+  });
+  [["ed-stack","stack"],["ed-addon-chips","addonChips"]].forEach(function(pair){
+    $(pair[0]).addEventListener("input", function(){
+      state.structureEditor[pair[1]] = Math.max(0, Number(this.value)||0);
+      save(); renderEditorMeta();
+    });
+  });
+  $("ed-addon-until").addEventListener("change", function(){
+    state.structureEditor.addonUntil = Number(this.value)||0;
+    save(); renderEditorMeta();
+  });
+  [["gen-level-min","levelMin"],["gen-target-hours","targetHours"],
+   ["gen-break-every","breakEvery"],["gen-break-min","breakMin"],
+   ["gen-start-bb","startBB"],["gen-min-chip","minChip"]].forEach(function(pair){
+    $(pair[0]).addEventListener("input", function(){
+      state.structureEditor.gen[pair[1]] = Number(this.value)||0;
+      save(); renderEditorMeta();
+    });
+  });
+  $("gen-players").addEventListener("input", function(){
+    state.structureEditor.gen.playerCount = Math.max(0, Number(this.value)||0);
+    state.structureEditor.gen.playersManual = true;
+    save(); renderEditorMeta();
+  });
+  $("generate-structure").addEventListener("click", generateStructure);
+  /* レベル表の編集: 値・種別・並び替え・削除 */
+  $("ed-struct-body").addEventListener("input", function(e){
+    var inp = e.target.closest("input[data-col]");
+    if(!inp) return;
+    var idx = Number(inp.dataset.idx), col = Number(inp.dataset.col);
+    var row = state.structureEditor.levels[idx];
+    if(!row) return;
+    row[col] = Math.max(0, Number(inp.value)||0);
+    /* BBを入力すると ANTE に同じ値が自動で入る（逆はしない） */
+    if(col === 2){
+      row[3] = row[2];
+      var ante = inp.closest("tr").querySelector('input[data-col="3"]');
+      if(ante) ante.value = inp.value;
+    }
+    save(); renderEditorMeta();
+  });
+  $("ed-struct-body").addEventListener("click", function(e){
+    var ed = state.structureEditor;
+    var kindBtn = e.target.closest("[data-kind]");
+    if(kindBtn){
+      var kIdx = Number(kindBtn.dataset.kind);
+      /* ブレイクにしてもブラインド値は下書きに残し、戻したら復活する。
+         保存・適用時にブレイク行は0に正規化される */
+      ed.levels[kIdx][4] = ed.levels[kIdx][4] === 1 ? 0 : 1;
+      save(); renderAll(); renderStructureEditor(true);
+      return;
+    }
+    var opBtn = e.target.closest("[data-op]");
+    if(!opBtn || opBtn.disabled) return;
+    var idx = Number(opBtn.dataset.idx), op = opBtn.dataset.op;
+    if(op === "del"){
+      if(ed.levels.length <= 1) return;
+      ed.levels.splice(idx, 1);
+    }else{
+      var swap = op === "up" ? idx - 1 : idx + 1;
+      if(swap < 0 || swap >= ed.levels.length) return;
+      var tmp = ed.levels[idx];
+      ed.levels[idx] = ed.levels[swap];
+      ed.levels[swap] = tmp;
+    }
+    save(); renderAll(); renderStructureEditor(true);
+  });
+  if($("ed-add-chip"))$("ed-add-chip").addEventListener("click", function(){
+    if(!Array.isArray(state.structureEditor.chips)) state.structureEditor.chips = [];
+    if(state.structureEditor.chips.length >= 20){
+      toast("チップは最大20種類まで登録できます");
+      return;
+    }
+    var defaults = [
+      {color:"#f2f2f2",colorName:"白",value:100},
+      {color:"#d94545",colorName:"赤",value:500},
+      {color:"#2d8a5b",colorName:"緑",value:1000},
+      {color:"#2c6fb8",colorName:"青",value:5000},
+      {color:"#2b2b2b",colorName:"黒",value:10000}
+    ];
+    var preset = defaults[state.structureEditor.chips.length] || {color:"#888888",colorName:"",value:25000};
+    state.structureEditor.chips.push({color:preset.color,colorName:preset.colorName,value:preset.value});
+    save(); renderEditorMeta(); renderStructureEditor(true);
+  });
+  if($("ed-chips-body")){
+    $("ed-chips-body").addEventListener("input", function(e){
+      var idxAttr = e.target.dataset && e.target.dataset.chipIdx;
+      var field = e.target.dataset && e.target.dataset.chipField;
+      if(idxAttr === undefined || !field) return;
+      var idx = Number(idxAttr);
+      var chips = state.structureEditor.chips || [];
+      if(!chips[idx]) return;
+      if(field === "color") chips[idx].color = e.target.value;
+      else if(field === "colorName") chips[idx].colorName = e.target.value.slice(0, 20);
+      else if(field === "value") chips[idx].value = Math.max(0, Number(e.target.value) || 0);
+      save(); renderEditorMeta();
+    });
+    $("ed-chips-body").addEventListener("click", function(e){
+      var btn = e.target.closest("[data-chip-del]");
+      if(!btn) return;
+      var idx = Number(btn.dataset.chipDel);
+      if(!Array.isArray(state.structureEditor.chips)) return;
+      state.structureEditor.chips.splice(idx, 1);
+      save(); renderEditorMeta(); renderStructureEditor(true);
+    });
+  }
+  $("ed-add-level").addEventListener("click", function(){
+    var levels = state.structureEditor.levels;
+    var last = null;
+    for(var i=levels.length-1;i>=0;i--){ if(levels[i][4] !== 1){ last = levels[i]; break; } }
+    var lastBb = last ? Math.max(1, Number(last[2])||1) : 2;
+    var nextSb = Math.max(1, Math.round(lastBb/2));
+    var nextBb = lastBb * 2;
+    levels.push(last ? [last[0], nextSb, nextBb, nextBb, 0] : [30,1,2,2,0]);
+    save(); renderAll(); renderStructureEditor(true);
+  });
+  $("ed-add-break").addEventListener("click", function(){
+    state.structureEditor.levels.push([10,0,0,0,1]);
+    save(); renderAll(); renderStructureEditor(true);
+  });
+  document.querySelectorAll(".ed-save-btn").forEach(function(b){
+    b.addEventListener("click", function(){ saveEditorStructure(false); });
+  });
+  $("copy-structure").addEventListener("click", function(){
+    var ed = state.structureEditor;
+    var lines = [(ed.name.trim() || "ストラクチャー") + " / スタートスタック " + ed.stack,
+                 "Lv\tSB/BB/BB Ante\t時間\t開始"];
+    var clock = 0, playNo = 0;
+    ed.levels.forEach(function(l){
+      if(l[4] === 1) lines.push("BREAK\t\t" + l[0] + "分\t" + fmtClock(clock));
+      else lines.push((++playNo) + "\t" + fmtBlind(l[1]) + "/" + fmtBlind(l[2]) + "/" +
+        fmtBlind(l[3]) + "\t" + l[0] + "分\t" + fmtClock(clock));
+      clock += Number(l[0])||0;
+    });
+    copyText(lines.join("\n"), "ブラインド表をコピーしました");
+  });
+
+  /* 結果: 下位からタップして記録 */
+  $("results-candidates").addEventListener("click", function(e){
+    var btn = e.target.closest("[data-place]");
+    if(!btn) return;
+    recordFinish(Number(btn.dataset.place));
+  });
+  $("undo-result").addEventListener("click", undoFinish);
+  $("clear-results").addEventListener("click", function(){
+    armButton(this, "全て消す", function(){
+      resetFinishes(); save(); renderAll();
+      toast("順位記録を消しました（次は" + nextPlace() + "位）");
+    });
+  });
+  $("copy-results").addEventListener("click", function(){
+    if(!entryClosed()){ toast("NO MORE ENTRY後に記録できます"); return; }
+    var amounts = payoutAmounts();
+    var lines = recordedPlaces().map(function(r){
+      var p = playerById(r.id);
+      return r.place + "位\t" + (p ? displayName(p) : "?") +
+        (amounts[r.place-1] ? "\t" + yen(amounts[r.place-1]) : "");
+    });
+    var aliveN = state.noMoreEntry.aliveIds.length;
+    (state.noMoreEntry.preBustedIds || []).forEach(function(id){
+      var p = playerById(id);
+      lines.push((aliveN+1) + "位以下\t" + (p ? displayName(p) : "?"));
+    });
+    if(!lines.length){ toast("結果がまだありません"); return; }
+    copyText(lines.join("\n"), "結果をコピーしました");
+  });
 }
-initServiceWorkerAndConnectivity();
