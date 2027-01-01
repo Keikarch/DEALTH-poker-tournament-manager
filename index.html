@@ -504,6 +504,10 @@
           </div>
         </div>
       </div>
+      <div class="tm-chips-bar" id="tm-chips-bar" hidden>
+        <div class="tm-chips-list" id="tm-chips-list"></div>
+        <div class="tm-colorup-alert" id="tm-colorup-alert" hidden></div>
+      </div>
     </div>
 
     <div class="box">
@@ -673,6 +677,20 @@
         <button id="generate-structure">生成する</button>
       </div>
 
+      <h3>チップ構成（任意）</h3>
+      <p class="hint" style="margin:0 0 8px">チップの色と点数を登録すると、タイマー画面（親・子）に表示され、ブレイク時に不要になるチップの色替えを知らせます。</p>
+      <div style="overflow-x:auto">
+        <table class="tm-struct tm-chips-table" aria-label="チップ構成">
+          <thead><tr>
+            <th style="width:48px">色</th><th>色名</th><th style="width:110px">点数</th><th style="width:48px">削除</th>
+          </tr></thead>
+          <tbody id="ed-chips-body"></tbody>
+        </table>
+      </div>
+      <div class="row mt">
+        <button type="button" class="mini" id="ed-add-chip">＋ チップ追加</button>
+      </div>
+
       <h3>レベル<span class="num" id="editor-summary" style="margin-left:8px"></span></h3>
       <div style="overflow:hidden">
         <table class="tm-struct" aria-label="ストラクチャー編集">
@@ -794,6 +812,10 @@
         <div class="tm-stat"><div class="tm-label">PLAYERS</div><div class="val" id="child-players">—</div></div>
         <div class="tm-stat"><div class="tm-label">AVG STACK</div><div class="val" id="child-avg">—</div></div>
       </div>
+    </div>
+    <div class="tm-chips-bar" id="child-chips-bar" hidden>
+      <div class="tm-chips-list" id="child-chips-list"></div>
+      <div class="tm-colorup-alert" id="child-colorup-alert" hidden></div>
     </div>
   </div>
   <div class="viewer-card tm-options-card">

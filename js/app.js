@@ -396,7 +396,8 @@ function parseTournamentState(rawInput, options){
       appliedStructureId: typeof tSrc.appliedStructureId === "string" && tSrc.appliedStructureId ? tSrc.appliedStructureId : null,
       appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : "",
       scheduledStartAt: (typeof tSrc.scheduledStartAt === "number" && Number.isFinite(tSrc.scheduledStartAt) && tSrc.scheduledStartAt > 0) ? tSrc.scheduledStartAt : null,
-      autoStart: !!tSrc.autoStart
+      autoStart: !!tSrc.autoStart,
+      chips: normalizeChips(tSrc.chips)
     };
 
     /* 保存済みストラクチャー: 1件ずつ検証して壊れた要素だけ除外 */
@@ -426,6 +427,7 @@ function parseTournamentState(rawInput, options){
           addonChips: wholeNumber(sv.addonChips, 0, 0),
           addonUntil: wholeNumber(sv.addonUntil, 0, 0),
           gen: normalizeGenObject(sv.gen),
+          chips: normalizeChips(sv.chips),
           levels: svLevels
         });
       });
@@ -439,6 +441,7 @@ function parseTournamentState(rawInput, options){
         addonChips: parsed.timer.addonChips || 0,
         addonUntil: parsed.timer.addonUntil || 0,
         gen: genFromLegacy,
+        chips: cloneChips(parsed.timer.chips),
         levels: cloneLevels(parsed.timer.levels)
       };
       cleanSaved = [appliedSaved];
@@ -523,8 +526,11 @@ function parseTournamentState(rawInput, options){
               levelMin: edGen.levelMin,
               targetHours: edGen.targetHours,
               breakEvery: edGen.breakEvery,
-              breakMin: edGen.breakMin
+              breakMin: edGen.breakMin,
+              startBB: edGen.startBB || 150,
+              minChip: edGen.minChip || 1
             },
+            chips: normalizeChips(rawEd.chips),
             levels: edLevels
           };
         }
@@ -3820,6 +3826,115 @@ function presetSavedStructure(){
     gen: defaultGenParams(), levels: timerPresetLevels()
   };
 }
+/* チップの色・点数と色替え判定 (#50) */
+function normalizeChips(arr){
+  if(!Array.isArray(arr)) return [];
+  var out = [];
+  for(var i = 0; i < arr.length && out.length < 20; i++){
+    var c = arr[i];
+    if(!c || typeof c !== "object" || Array.isArray(c)) continue;
+    var val = Number(c.value);
+    if(!Number.isFinite(val) || val <= 0) continue;
+    var color = (typeof c.color === "string" && /^#[0-9a-fA-F]{6}$/.test(c.color.trim()))
+      ? c.color.trim().toLowerCase() : "#888888";
+    var colorName = (typeof c.colorName === "string" ? c.colorName.trim() : "").slice(0, 20);
+    out.push({ color: color, colorName: colorName, value: val });
+  }
+  out.sort(function(a, b){ return a.value - b.value; });
+  return out;
+}
+function cloneChips(arr){
+  return normalizeChips(arr).map(function(c){
+    return { color: c.color, colorName: c.colorName, value: c.value };
+  });
+}
+function computeColorUpChips(levels, curIdx, rawChips){
+  var chips = normalizeChips(rawChips);
+  if(!chips.length || !Array.isArray(levels) || !levels.length) return null;
+  var idx = Math.max(0, Math.min(levels.length - 1, curIdx | 0));
+  var isAtBreak = levels[idx] && levels[idx][4] === 1;
+  var targetBreakIdx = -1;
+  if(isAtBreak){
+    targetBreakIdx = idx;
+  }else{
+    for(var i = idx + 1; i < levels.length; i++){
+      if(levels[i][4] === 1){ targetBreakIdx = i; break; }
+    }
+  }
+  if(targetBreakIdx < 0) return null;
+  var futureVals = [];
+  for(var j = targetBreakIdx + 1; j < levels.length; j++){
+    var lv = levels[j];
+    if(lv[4] === 1) continue;
+    [lv[1], lv[2], lv[3]].forEach(function(v){
+      var n = Number(v);
+      if(Number.isFinite(n) && n > 0) futureVals.push(n);
+    });
+  }
+  if(!futureVals.length) return null;
+  /* 最小の「以降の全ブラインド・アンティを割り切れるチップ」を探し、それより小さいチップだけを色替え対象にする */
+  var minKeepIdx = 0;
+  for(var k = chips.length - 1; k >= 0; k--){
+    var unit = chips[k].value;
+    var allDiv = futureVals.every(function(v){
+      var r = Math.abs(v / unit - Math.round(v / unit));
+      return r < 1e-6;
+    });
+    if(allDiv){
+      minKeepIdx = k;
+      break;
+    }
+  }
+  var toRemove = chips.slice(0, minKeepIdx);
+  if(!toRemove.length) return null;
+  return {
+    breakIdx: targetBreakIdx,
+    isAtBreak: isAtBreak,
+    chipsToRemove: toRemove
+  };
+}
+function chipLabel(c){
+  return (c.colorName ? c.colorName + " " : "") + fmtTimerNum(c.value);
+}
+function renderChipsBar(barId, listId, alertId, levels, curIdx, rawChips){
+  var bar = $(barId), list = $(listId), alertEl = $(alertId);
+  if(!bar || !list || !alertEl) return;
+  var chips = normalizeChips(rawChips);
+  if(!chips.length){
+    bar.hidden = true;
+    list.innerHTML = "";
+    alertEl.hidden = true;
+    alertEl.textContent = "";
+    return;
+  }
+  var cu = computeColorUpChips(levels, curIdx, chips);
+  var cuSet = {};
+  if(cu){
+    cu.chipsToRemove.forEach(function(c){ cuSet[c.value + "|" + c.colorName] = true; });
+  }
+  bar.hidden = false;
+  list.innerHTML = chips.map(function(c){
+    var isCu = !!cuSet[c.value + "|" + c.colorName];
+    return '<span class="tm-chip-item' + (isCu ? ' is-colorup' : '') + '">' +
+      '<span class="tm-chip-dot" style="background:' + esc(c.color) + '" aria-hidden="true"></span>' +
+      (c.colorName ? '<span>' + esc(c.colorName) + '</span>' : '') +
+      '<span class="tm-chip-val">' + esc(fmtTimerNum(c.value)) + '</span>' +
+      '</span>';
+  }).join("");
+  if(cu && cu.chipsToRemove.length){
+    var names = cu.chipsToRemove.map(chipLabel).join("・");
+    alertEl.textContent = cu.isAtBreak
+      ? "色替えタイミング: " + names + " を回収してください"
+      : "次のブレイクで色替え: " + names;
+    alertEl.classList.toggle("is-now", cu.isAtBreak);
+    alertEl.hidden = false;
+  }else{
+    alertEl.hidden = true;
+    alertEl.textContent = "";
+    alertEl.classList.remove("is-now");
+  }
+}
+
 function editorFromSaved(sv, playerCount, playersManual){
   return {
     id: sv.id, name: sv.name,
@@ -3829,8 +3944,11 @@ function editorFromSaved(sv, playerCount, playersManual){
       levelMin: (sv.gen && sv.gen.levelMin) || 30,
       targetHours: (sv.gen && sv.gen.targetHours) || 6,
       breakEvery: (sv.gen && sv.gen.breakEvery) || 4,
-      breakMin: sv.gen && sv.gen.breakMin != null ? sv.gen.breakMin : 10
+      breakMin: sv.gen && sv.gen.breakMin != null ? sv.gen.breakMin : 10,
+      startBB: (sv.gen && sv.gen.startBB) || 150,
+      minChip: (sv.gen && sv.gen.minChip) || 1
     },
+    chips: cloneChips(sv.chips),
     levels: cloneLevels(sv.levels)
   };
 }
@@ -4008,7 +4126,8 @@ function timerDefaultState(){
     stack: 300, addonChips: 300, addonUntil: 12, addons: 0,
     levels: timerPresetLevels(),
     lv: 0, running: false, endsAt: null, remainMs: null,
-    scheduledStartAt: null, autoStart: false
+    scheduledStartAt: null, autoStart: false,
+    chips: []
   };
 }
 /* ストラクチャータブの生成結果 -> タイマーのレベル形式 */
@@ -4291,6 +4410,7 @@ function restoreStructureUndo(){
   t.addonUntil = snap.addonUntil;
   t.appliedStructureId = snap.appliedStructureId;
   t.appliedStructureName = snap.appliedStructureName;
+  t.chips = cloneChips(snap.chips);
   t.lv = Math.min(Math.max(0, snap.lv), t.levels.length - 1);
   if(snap.running && snap.remainMs != null){
     t.running = true;
@@ -4529,6 +4649,7 @@ function renderTimer(){
   $("tm-next").textContent = nxt
     ? fmtTimerNum(nxt[1]) + " / " + fmtTimerNum(nxt[2]) + " (" + fmtTimerNum(nxt[3]) + ")"
     : "—";
+  renderChipsBar("tm-chips-bar", "tm-chips-list", "tm-colorup-alert", t.levels, eff.idx, t.chips);
 
   /* カウンターは参加者データ連動。REBUYでENTRIES（分母）が増える */
   var ent = entriesCount(), bust = bustsCount(), remain = alivePlayers().length;
@@ -4804,6 +4925,7 @@ function applySavedStructure(sv, keepCurrentLevel){
     addonUntil: t.addonUntil,
     appliedStructureId: t.appliedStructureId || null,
     appliedStructureName: t.appliedStructureName || "",
+    chips: cloneChips(t.chips),
     lv: eff.idx,
     remainMs: eff.remainMs,
     running: eff.running
@@ -4815,6 +4937,7 @@ function applySavedStructure(sv, keepCurrentLevel){
   t.addonUntil = sv.addonUntil;
   t.appliedStructureId = sv.id;
   t.appliedStructureName = sv.name;
+  t.chips = cloneChips(sv.chips);
   if(keepCurrentLevel && wasInProgress){
     var nextLv = Math.min(eff.idx, t.levels.length - 1);
     var nextDur = timerLevelDurMs(nextLv);
@@ -4921,6 +5044,19 @@ function renderStructureEditor(force){
   until.appendChild(oEnd);
   until.value = String(ed.addonUntil || 0);
 
+  var chipsBody = $("ed-chips-body");
+  if(chipsBody){
+    if(!Array.isArray(ed.chips)) ed.chips = [];
+    chipsBody.innerHTML = ed.chips.length ? ed.chips.map(function(c, ci){
+      return '<tr>' +
+        '<td><input type="color" data-chip-idx="' + ci + '" data-chip-field="color" value="' + esc(c.color || "#ffffff") + '" aria-label="チップの色 ' + (ci+1) + '行目" /></td>' +
+        '<td><input type="text" maxlength="20" placeholder="例: 白" data-chip-idx="' + ci + '" data-chip-field="colorName" value="' + esc(c.colorName || "") + '" aria-label="チップの色名 ' + (ci+1) + '行目" /></td>' +
+        '<td><input type="number" min="1" step="any" inputmode="decimal" placeholder="100" data-chip-idx="' + ci + '" data-chip-field="value" value="' + esc(c.value > 0 ? String(c.value) : "") + '" aria-label="チップの点数 ' + (ci+1) + '行目" /></td>' +
+        '<td><button type="button" class="mini ghost" data-chip-del="' + ci + '" aria-label="' + (ci+1) + '行目のチップを削除">×</button></td>' +
+        '</tr>';
+    }).join("") : '<tr><td colspan="4" class="hint" style="text-align:center;padding:8px">未登録（「＋ チップ追加」から登録できます）</td></tr>';
+  }
+
   var body = $("ed-struct-body");
   body.innerHTML = "";
   var pn = 0;
@@ -4994,7 +5130,9 @@ function saveEditorStructure(asNew){
     name: name, stack: ed.stack, addonChips: ed.addonChips,
     addonUntil: ed.addonUntil,
     gen: {levelMin:ed.gen.levelMin, targetHours:ed.gen.targetHours,
-          breakEvery:ed.gen.breakEvery, breakMin:ed.gen.breakMin},
+          breakEvery:ed.gen.breakEvery, breakMin:ed.gen.breakMin,
+          startBB:ed.gen.startBB||150, minChip:ed.gen.minChip||1},
+    chips: normalizeChips(ed.chips),
     levels: normalizeLevels(ed.levels)
   };
   if(targetId){
@@ -5006,6 +5144,7 @@ function saveEditorStructure(asNew){
   }
   ed.id = record.id;
   ed.name = record.name;
+  ed.chips = cloneChips(record.chips);
   ed.levels = cloneLevels(record.levels);
   save(); renderAll();
   renderStructureEditor(true);
@@ -5987,7 +6126,9 @@ $("ed-new").addEventListener("click", function(){
   state.structureEditor = {
     id: null, name: "", stack: 300, addonChips: 300, addonUntil: 0,
     gen: {playerCount: keepPlayers, playersManual: keepManual,
-          levelMin:30, targetHours:6, breakEvery:4, breakMin:10},
+          levelMin:30, targetHours:6, breakEvery:4, breakMin:10,
+          startBB:150, minChip:1},
+    chips: [],
     levels: [[30,1,2,2,0]]
   };
   save(); renderAll(); renderStructureEditor(true);
@@ -6065,6 +6206,45 @@ $("ed-struct-body").addEventListener("click", function(e){
   }
   save(); renderAll(); renderStructureEditor(true);
 });
+if($("ed-add-chip"))$("ed-add-chip").addEventListener("click", function(){
+  if(!Array.isArray(state.structureEditor.chips)) state.structureEditor.chips = [];
+  if(state.structureEditor.chips.length >= 20){
+    toast("チップは最大20種類まで登録できます");
+    return;
+  }
+  var defaults = [
+    {color:"#f2f2f2",colorName:"白",value:100},
+    {color:"#d94545",colorName:"赤",value:500},
+    {color:"#2d8a5b",colorName:"緑",value:1000},
+    {color:"#2c6fb8",colorName:"青",value:5000},
+    {color:"#2b2b2b",colorName:"黒",value:10000}
+  ];
+  var preset = defaults[state.structureEditor.chips.length] || {color:"#888888",colorName:"",value:25000};
+  state.structureEditor.chips.push({color:preset.color,colorName:preset.colorName,value:preset.value});
+  save(); renderEditorMeta(); renderStructureEditor(true);
+});
+if($("ed-chips-body")){
+  $("ed-chips-body").addEventListener("input", function(e){
+    var idxAttr = e.target.dataset && e.target.dataset.chipIdx;
+    var field = e.target.dataset && e.target.dataset.chipField;
+    if(idxAttr === undefined || !field) return;
+    var idx = Number(idxAttr);
+    var chips = state.structureEditor.chips || [];
+    if(!chips[idx]) return;
+    if(field === "color") chips[idx].color = e.target.value;
+    else if(field === "colorName") chips[idx].colorName = e.target.value.slice(0, 20);
+    else if(field === "value") chips[idx].value = Math.max(0, Number(e.target.value) || 0);
+    save(); renderEditorMeta();
+  });
+  $("ed-chips-body").addEventListener("click", function(e){
+    var btn = e.target.closest("[data-chip-del]");
+    if(!btn) return;
+    var idx = Number(btn.dataset.chipDel);
+    if(!Array.isArray(state.structureEditor.chips)) return;
+    state.structureEditor.chips.splice(idx, 1);
+    save(); renderEditorMeta(); renderStructureEditor(true);
+  });
+}
 $("ed-add-level").addEventListener("click", function(){
   var levels = state.structureEditor.levels;
   var last = null;
@@ -6336,7 +6516,8 @@ function childSnapshot(){
       levels:state.timer.levels, lv:state.timer.lv, running:state.timer.running,
       endsAt:state.timer.endsAt, remainMs:state.timer.remainMs,
       scheduledStartAt:(typeof state.timer.scheduledStartAt==="number"&&Number.isFinite(state.timer.scheduledStartAt))
-        ? state.timer.scheduledStartAt : null
+        ? state.timer.scheduledStartAt : null,
+      chips:cloneChips(state.timer.chips)
     },
     entries:entriesCount(),
     busts:bustsCount(),
@@ -6570,6 +6751,7 @@ function renderChild(){
       ? fmtTimerNum(childNxt[1])+" / "+fmtTimerNum(childNxt[2])+" ("+fmtTimerNum(childNxt[3])+")"
       : "—";
   }
+  renderChipsBar("child-chips-bar","child-chips-list","child-colorup-alert",t.levels,eff.idx,t.chips);
   if($("child-next-break")){
     var cnb=null;
     if(!eff.finished){
@@ -6668,6 +6850,15 @@ function validSnapshot(s){
       !(t.endsAt===null||Number.isFinite(t.endsAt))||
       !(t.remainMs===null||Number.isFinite(t.remainMs))||
       !(t.scheduledStartAt===undefined||t.scheduledStartAt===null||Number.isFinite(t.scheduledStartAt)))return false;
+  if(t.chips!==undefined){
+    if(!Array.isArray(t.chips)||t.chips.length>20)return false;
+    for(var chi=0;chi<t.chips.length;chi++){
+      var chip=t.chips[chi];
+      if(!isRecord(chip)||typeof chip.color!=="string"||chip.color.length>20||
+          typeof chip.colorName!=="string"||chip.colorName.length>20||
+          !Number.isFinite(Number(chip.value))||Number(chip.value)<=0)return false;
+    }
+  }
   for(var li=0;li<t.levels.length;li++){
     var level=t.levels[li];
     if(!Array.isArray(level)||level.length!==5||
