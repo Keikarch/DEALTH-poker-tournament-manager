@@ -524,6 +524,13 @@
       <div class="row mt">
         <button id="tm-edit-structure">ストラクチャータブで編集・保存</button>
       </div>
+      <div class="conflict-banner mt" id="tm-structure-undo-banner" role="status" hidden>
+        <span id="tm-structure-undo-text">ストラクチャーを切り替えました。</span>
+        <div class="row" style="flex:none">
+          <button type="button" class="mini primary" id="tm-structure-undo-btn">元に戻す</button>
+          <button type="button" class="mini ghost" id="tm-structure-undo-dismiss">閉じる</button>
+        </div>
+      </div>
     </div>
 
     <div class="box" id="tm-share-panel">
@@ -753,6 +760,18 @@
       <a href="terms.html">利用規約</a>
     </nav>
   </footer>
+</div>
+
+<div class="tm-modal-backdrop" id="timer-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="timer-confirm-title" hidden>
+  <div class="tm-modal">
+    <h2 id="timer-confirm-title">確認</h2>
+    <p id="timer-confirm-body"></p>
+    <div class="row mt" id="timer-confirm-actions">
+      <button type="button" class="primary" id="timer-confirm-ok">実行する</button>
+      <button type="button" id="timer-confirm-alt" hidden>別の選択</button>
+      <button type="button" class="ghost" id="timer-confirm-cancel">キャンセル</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast" role="status"></div>

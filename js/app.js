@@ -4021,6 +4021,99 @@ function fmtTimerClock(ms){
 function fmtTimerNum(n){ return Number(n||0).toLocaleString("en-US"); }
 
 var timerLastIdx = -1;
+var tmJumpManual = false;
+var timerConfirmHandlers = null;
+var structureUndoSnapshot = null;
+var structureUndoTimer = null;
+
+function formatTimerLevelLabel(levels, idx){
+  var arr = Array.isArray(levels) ? levels : [];
+  if(!arr.length || idx < 0 || idx >= arr.length) return "LEVEL 1";
+  if(arr[idx][4] === 1) return "BREAK（" + arr[idx][0] + "分）";
+  var pn = 0;
+  for(var i = 0; i <= idx; i++){
+    if(arr[i] && arr[i][4] !== 1) pn++;
+  }
+  return "LEVEL " + pn + "（" + fmtTimerNum(arr[idx][1]) + "/" + fmtTimerNum(arr[idx][2]) + "）";
+}
+function isTimerInProgress(now){
+  var t = state.timer;
+  var eff = timerEffective(now || Date.now());
+  if(eff.finished) return false;
+  var dur = timerLevelDurMs(eff.idx);
+  return eff.running || eff.idx > 0 || (t.remainMs != null && t.remainMs < dur);
+}
+function closeTimerConfirm(){
+  var modal = $("timer-confirm-modal");
+  if(modal) modal.hidden = true;
+  timerConfirmHandlers = null;
+}
+function openTimerConfirm(opts){
+  var modal = $("timer-confirm-modal");
+  if(!modal) return;
+  $("timer-confirm-title").textContent = opts.title || "確認";
+  $("timer-confirm-body").textContent = opts.body || "";
+  var okBtn = $("timer-confirm-ok");
+  okBtn.textContent = opts.okLabel || "実行する";
+  okBtn.className = opts.okDanger ? "danger" : "primary";
+  var altBtn = $("timer-confirm-alt");
+  if(opts.altLabel && typeof opts.onAlt === "function"){
+    altBtn.textContent = opts.altLabel;
+    altBtn.hidden = false;
+  }else{
+    altBtn.hidden = true;
+  }
+  $("timer-confirm-cancel").textContent = opts.cancelLabel || "キャンセル";
+  timerConfirmHandlers = {
+    onOk: opts.onOk || null,
+    onAlt: opts.onAlt || null,
+    onCancel: opts.onCancel || null
+  };
+  modal.hidden = false;
+  okBtn.focus();
+}
+function hideStructureUndoBanner(){
+  structureUndoSnapshot = null;
+  clearTimeout(structureUndoTimer);
+  var banner = $("tm-structure-undo-banner");
+  if(banner) banner.hidden = true;
+}
+function showStructureUndoBanner(prevSnap, nextName){
+  structureUndoSnapshot = prevSnap;
+  clearTimeout(structureUndoTimer);
+  var banner = $("tm-structure-undo-banner");
+  var text = $("tm-structure-undo-text");
+  if(text) text.textContent = "「" + nextName + "」に切り替えました。誤って切り替えた場合は元に戻せます。";
+  if(banner) banner.hidden = false;
+  structureUndoTimer = setTimeout(hideStructureUndoBanner, 30000);
+}
+function restoreStructureUndo(){
+  if(!structureUndoSnapshot) return;
+  var snap = structureUndoSnapshot;
+  hideStructureUndoBanner();
+  var t = state.timer;
+  t.levels = normalizeLevels(snap.levels);
+  t.stack = snap.stack;
+  t.addonChips = snap.addonChips;
+  t.addonUntil = snap.addonUntil;
+  t.appliedStructureId = snap.appliedStructureId;
+  t.appliedStructureName = snap.appliedStructureName;
+  t.lv = Math.min(Math.max(0, snap.lv), t.levels.length - 1);
+  if(snap.running && snap.remainMs != null){
+    t.running = true;
+    t.endsAt = Date.now() + Math.max(0, snap.remainMs);
+    t.remainMs = null;
+  }else{
+    t.running = false;
+    t.endsAt = null;
+    t.remainMs = snap.remainMs;
+  }
+  tmJumpManual = false;
+  timerLastIdx = t.lv;
+  save(); renderAll();
+  toast("前のストラクチャー・レベル・残り時間に戻しました");
+}
+
 function renderTimer(){
   var t = state.timer;
   if(!t.levels.length) return;
@@ -4085,20 +4178,36 @@ function renderTimer(){
 
   $("tm-play").textContent = t.running ? "❚❚" : "▶";
   $("tm-play").setAttribute("aria-label", t.running ? "Pause" : "Start");
-  /* ジャンプ先リスト（選択は保持） */
+  /* ジャンプ先リスト: 運営が手動で選んだ間だけその選択を保ち、未選択時は現在のレベルへ追随する（#73） */
   var sel = $("tm-jump"), cur = sel.value;
-  sel.innerHTML = "";
-  var pn = 0;
-  t.levels.forEach(function(lv, i){
-    var opt = document.createElement("option");
-    opt.value = i;
-    if(lv[4] === 1) opt.textContent = "BREAK (" + lv[0] + "分)";
-    else { pn++; opt.textContent = "LEVEL " + pn + " — " + fmtTimerNum(lv[1]) + "/" +
-      fmtTimerNum(lv[2]) + " (" + lv[0] + "分)"; }
-    sel.appendChild(opt);
-  });
-  if(cur !== "" && Number(cur) < t.levels.length) sel.value = cur;
-  else sel.value = String(eff.idx);
+  var needsRebuild = sel.options.length !== t.levels.length;
+  if(!needsRebuild){
+    var pnChk = 0;
+    for(var oi = 0; oi < t.levels.length; oi++){
+      var lChk = t.levels[oi];
+      var expected = lChk[4] === 1
+        ? "BREAK (" + lChk[0] + "分)"
+        : "LEVEL " + (++pnChk) + " — " + fmtTimerNum(lChk[1]) + "/" + fmtTimerNum(lChk[2]) + " (" + lChk[0] + "分)";
+      if(!sel.options[oi] || sel.options[oi].textContent !== expected){ needsRebuild = true; break; }
+    }
+  }
+  if(needsRebuild){
+    sel.innerHTML = "";
+    var pn = 0;
+    t.levels.forEach(function(lv, i){
+      var opt = document.createElement("option");
+      opt.value = i;
+      if(lv[4] === 1) opt.textContent = "BREAK (" + lv[0] + "分)";
+      else { pn++; opt.textContent = "LEVEL " + pn + " — " + fmtTimerNum(lv[1]) + "/" +
+        fmtTimerNum(lv[2]) + " (" + lv[0] + "分)"; }
+      sel.appendChild(opt);
+    });
+  }
+  if(tmJumpManual && cur !== "" && Number(cur) < t.levels.length){
+    sel.value = cur;
+  }else if(document.activeElement !== sel){
+    sel.value = String(eff.idx);
+  }
 }
 function timerFreeze(){
   var eff = timerEffective(Date.now()), t = state.timer;
@@ -4117,21 +4226,60 @@ function timerGoto(idx, autoStart){
     t.endsAt = Date.now() + t.remainMs;
     t.remainMs = null;
   }else t.endsAt = null;
+  tmJumpManual = false;
   save(); renderTimer();
 }
-/* 保存済みストラクチャーをタイマーに適用（先頭レベル・停止に戻す） */
-function applySavedStructure(sv){
+/* 保存済みストラクチャーをタイマーに適用。keepCurrentLevel=true なら今のレベルと残り時間を保つ（#12） */
+function applySavedStructure(sv, keepCurrentLevel){
   var t = state.timer;
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var prevSnap = {
+    levels: cloneLevels(t.levels),
+    stack: t.stack,
+    addonChips: t.addonChips,
+    addonUntil: t.addonUntil,
+    appliedStructureId: t.appliedStructureId || null,
+    appliedStructureName: t.appliedStructureName || "",
+    lv: eff.idx,
+    remainMs: eff.remainMs,
+    running: eff.running
+  };
+  var wasInProgress = isTimerInProgress(now);
   t.levels = normalizeLevels(sv.levels);
   t.stack = sv.stack;
   t.addonChips = sv.addonChips;
   t.addonUntil = sv.addonUntil;
   t.appliedStructureId = sv.id;
   t.appliedStructureName = sv.name;
-  t.lv = 0; t.running = false; t.endsAt = null; t.remainMs = null;
-  timerLastIdx = -1;
+  if(keepCurrentLevel && wasInProgress){
+    var nextLv = Math.min(eff.idx, t.levels.length - 1);
+    var nextDur = timerLevelDurMs(nextLv);
+    var keepRemain = Math.min(Math.max(0, eff.remainMs), nextDur);
+    t.lv = nextLv;
+    if(eff.running){
+      t.running = true;
+      t.endsAt = now + keepRemain;
+      t.remainMs = null;
+    }else{
+      t.running = false;
+      t.endsAt = null;
+      t.remainMs = keepRemain;
+    }
+  }else{
+    t.lv = 0; t.running = false; t.endsAt = null; t.remainMs = null;
+  }
+  tmJumpManual = false;
+  timerLastIdx = keepCurrentLevel ? t.lv : -1;
   save(); renderAll();
-  toast("「" + sv.name + "」をタイマーに適用しました");
+  if(wasInProgress){
+    showStructureUndoBanner(prevSnap, sv.name);
+  }else{
+    hideStructureUndoBanner();
+  }
+  toast(keepCurrentLevel
+    ? "今のレベルを保ったまま「" + sv.name + "」に切り替えました"
+    : "「" + sv.name + "」をタイマーに適用しました");
 }
 
 /* ---- ストラクチャータブ: 保存済み一覧 ---- */
@@ -4995,13 +5143,79 @@ $("tm-prev").addEventListener("click", function(){
 $("tm-reset").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx, false);
 });
-$("tm-jump-btn").addEventListener("click", function(){
-  timerGoto(Number($("tm-jump").value), true);
+$("tm-jump").addEventListener("change", function(){
+  tmJumpManual = true;
 });
-/* 保存済みストラクチャーの選択は、選択した時点で自動適用 */
+$("tm-jump-btn").addEventListener("click", function(){
+  var targetIdx = Number($("tm-jump").value);
+  if(isNaN(targetIdx) || targetIdx < 0 || targetIdx >= state.timer.levels.length) return;
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var targetLabel = formatTimerLevelLabel(state.timer.levels, targetIdx);
+  var targetDur = fmtTimerClock(timerLevelDurMs(targetIdx));
+  if(isTimerInProgress(now)){
+    var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
+    openTimerConfirm({
+      title: "指定レベルから開始しますか？",
+      body: "現在の " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）から " +
+        targetLabel + " へ移動します。残り時間は最初から（" + targetDur + "）になります。",
+      okLabel: "このレベルで開始",
+      onOk: function(){ timerGoto(targetIdx, true); }
+    });
+    return;
+  }
+  timerGoto(targetIdx, true);
+});
+/* 保存済みストラクチャーの選択: 進行中／途中停止中は確認モーダルを表示（#12） */
 $("tm-structure-select").addEventListener("change", function(){
-  var sv = savedById(this.value);
-  if(sv) applySavedStructure(sv);
+  var sel = this;
+  var sv = savedById(sel.value);
+  if(!sv) return;
+  var prevId = state.timer.appliedStructureId || "";
+  var now = Date.now();
+  if(!isTimerInProgress(now)){
+    applySavedStructure(sv, false);
+    return;
+  }
+  var eff = timerEffective(now);
+  var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
+  openTimerConfirm({
+    title: "ストラクチャーを切り替えますか？",
+    body: "現在 " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）です。「" + sv.name +
+      "」を最初から適用すると、レベル1の停止状態にリセットされます。",
+    okLabel: "最初から適用する",
+    okDanger: true,
+    altLabel: "今のレベルを保って切り替える",
+    onOk: function(){ applySavedStructure(sv, false); },
+    onAlt: function(){ applySavedStructure(sv, true); },
+    onCancel: function(){
+      if(prevId && savedById(prevId)) sel.value = prevId;
+      else renderTimerStructure();
+    }
+  });
+});
+$("tm-structure-undo-btn").addEventListener("click", restoreStructureUndo);
+$("tm-structure-undo-dismiss").addEventListener("click", hideStructureUndoBanner);
+$("timer-confirm-ok").addEventListener("click", function(){
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onOk === "function") h.onOk();
+});
+$("timer-confirm-alt").addEventListener("click", function(){
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onAlt === "function") h.onAlt();
+});
+$("timer-confirm-cancel").addEventListener("click", function(){
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onCancel === "function") h.onCancel();
+});
+$("timer-confirm-modal").addEventListener("click", function(e){
+  if(e.target !== this) return;
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onCancel === "function") h.onCancel();
 });
 $("tm-edit-structure").addEventListener("click", function(){
   document.querySelector('nav.tabs button[data-tab="structure"]').click();
