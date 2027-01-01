@@ -7,7 +7,6 @@ const corsHeaders = {
 };
 
 const MAX_REQUEST_BYTES = 12000;
-const MAX_NTFY_MESSAGE_CHARS = 3800;
 const MAX_CIPHERTEXT_BYTES = 2800;
 const MAX_AGE_MS = 60_000;
 const MAX_FUTURE_MS = 10_000;
@@ -194,12 +193,6 @@ Deno.serve(async (request) => {
       });
     }
 
-    const forwardedMessage = JSON.stringify(envelope);
-    if (forwardedMessage.length > MAX_NTFY_MESSAGE_CHARS) {
-      return jsonResponse(413, {
-        error: "Encrypted snapshot exceeds the ntfy message limit",
-      });
-    }
     const now = Date.now();
     const previous = lastPublishedAt.get(topic) || 0;
     if (now - previous < MIN_PUBLISH_INTERVAL_MS) {
@@ -226,14 +219,30 @@ Deno.serve(async (request) => {
     }
     lastPublishedAt.set(topic, now);
 
-    const response = await fetch(`https://ntfy.sh/${topic}`, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain", "Cache": "no" },
-      body: forwardedMessage,
-      redirect: "error",
-    });
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")?.replace(/\/+$/, "");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !serviceRoleKey) {
+      return jsonResponse(503, {
+        error: "Supabase Realtime publishing is not configured",
+      });
+    }
+    const response = await fetch(
+      `${supabaseUrl}/realtime/v1/api/broadcast/${
+        encodeURIComponent(topic)
+      }/events/snapshot?private=true`,
+      {
+        method: "POST",
+        headers: {
+          "apikey": serviceRoleKey,
+          "Authorization": `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(envelope),
+        redirect: "error",
+      },
+    );
     if (!response.ok) {
-      return jsonResponse(502, { error: "ntfy.sh rejected the snapshot" });
+      return jsonResponse(502, { error: "Supabase Realtime rejected the snapshot" });
     }
     if (lastPublishedAt.size > 10000) lastPublishedAt.clear();
     return jsonResponse(200, { published: true });
