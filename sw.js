@@ -4,7 +4,7 @@
    進行中の大会の途中で勝手にリロードしないよう、installでは skipWaiting() を呼ばない。 */
 /* css/・js/・index.html のどれかを変えたら、python tools/bump_version.py で番号を上げる
    （index.html と js/ の ?v= も一緒に変わる）。?v= を付けるのは、CDNに残った古いファイルと新しい index.html が混ざるのを防ぐため。 */
-var ASSET_VERSION = "3";
+var ASSET_VERSION = "4";
 var CACHE_VERSION = "dealth-shell-v" + ASSET_VERSION;
 var FONT_CACHE = "dealth-fonts-v1";
 
@@ -15,6 +15,10 @@ var PRECACHE_PATHS = [
   "./js/https-redirect.js?v=" + ASSET_VERSION,
   "./js/app.js?v=" + ASSET_VERSION,
   "./js/main.js?v=" + ASSET_VERSION,
+  "./js/players.js?v=" + ASSET_VERSION,
+  "./js/seats.js?v=" + ASSET_VERSION,
+  "./js/new-table.js?v=" + ASSET_VERSION,
+  "./js/results.js?v=" + ASSET_VERSION,
   "./js/payout.js?v=" + ASSET_VERSION,
   "./js/state-parse.js?v=" + ASSET_VERSION,
   "./js/state.js?v=" + ASSET_VERSION,

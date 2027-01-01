@@ -1,8 +1,9 @@
 /* ペイアウト */
-import {$, copyText, esc, toast, yen} from "./util.js?v=3";
-import {save, state} from "./state.js?v=3";
-import {entriesCount} from "./tournament.js?v=3";
-import {renderAll, renderResults, renderStats} from "./app.js?v=3";
+import {$, copyText, esc, toast, yen} from "./util.js?v=4";
+import {save, state} from "./state.js?v=4";
+import {entriesCount} from "./tournament.js?v=4";
+import {renderResults} from "./results.js?v=4";
+import {renderAll, renderStats} from "./app.js?v=4";
 
 /* 標準配分（%）。10位までは定番の形、それ以上は緩やかな減衰で生成 */
 var STANDARD_PERCENTS = {

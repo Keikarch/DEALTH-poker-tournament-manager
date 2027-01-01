@@ -1,12 +1,12 @@
 /* 保存データの検査と復元 */
-import {isPlainObject, wholeNumber} from "./util.js?v=3";
-import {defaultState} from "./state.js?v=3";
-import {salvageTemplateList} from "./template-store.js?v=3";
+import {isPlainObject, wholeNumber} from "./util.js?v=4";
+import {defaultState} from "./state.js?v=4";
+import {salvageTemplateList} from "./template-store.js?v=4";
 import {
   cloneChips, cloneLevels, defaultGenParams, editorFromSaved, newStructureId, normalizeChips,
   normalizeLevels, structureLevelsToTimer, timerDefaultState, timerPresetLevels,
   uniqueStructureName
-} from "./app.js?v=3";
+} from "./app.js?v=4";
 
 function normalizePlayerIds(players){
   var used = {}, next = 1;

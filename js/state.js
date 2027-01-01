@@ -1,11 +1,11 @@
 /* 大会の状態と、端末への保存・読み込み */
-import {$, isPlainObject, toast} from "./util.js?v=3";
-import {formatDroppedSummary, parseTournamentState} from "./state-parse.js?v=3";
-import {persistStoredTemplates, readStoredTemplates} from "./template-store.js?v=3";
+import {$, isPlainObject, toast} from "./util.js?v=4";
+import {formatDroppedSummary, parseTournamentState} from "./state-parse.js?v=4";
+import {persistStoredTemplates, readStoredTemplates} from "./template-store.js?v=4";
 import {
   IS_CHILD, editorFromSaved, presetSavedStructure, scheduleChildPublish, scheduleCloudSave,
   timerDefaultState
-} from "./app.js?v=3";
+} from "./app.js?v=4";
 
 export var STORAGE_KEY = "poker-tournament-v1";
 export var BROKEN_KEY_PREFIX = "poker-tournament-v1-broken-";
