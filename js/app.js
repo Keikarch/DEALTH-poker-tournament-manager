@@ -116,7 +116,9 @@ function normalizeGenObject(rawGen){
     targetHours: Number(rawGen.targetHours) > 0 ? Number(rawGen.targetHours) : base.targetHours,
     breakEvery: Number(rawGen.breakEvery) >= 1 ? Number(rawGen.breakEvery) : base.breakEvery,
     breakMin: rawGen.breakMin != null && Number.isFinite(Number(rawGen.breakMin)) && Number(rawGen.breakMin) >= 0
-      ? Number(rawGen.breakMin) : base.breakMin
+      ? Number(rawGen.breakMin) : base.breakMin,
+    startBB: Number(rawGen.startBB) >= 10 ? Math.min(1000, Math.round(Number(rawGen.startBB))) : base.startBB,
+    minChip: Number(rawGen.minChip) >= 1 ? Math.round(Number(rawGen.minChip)) : base.minChip
   };
 }
 function newTemplateId(list){
@@ -392,7 +394,10 @@ function parseTournamentState(rawInput, options){
       endsAt: (typeof tSrc.endsAt === "number" && Number.isFinite(tSrc.endsAt)) ? tSrc.endsAt : null,
       remainMs: (typeof tSrc.remainMs === "number" && Number.isFinite(tSrc.remainMs)) ? tSrc.remainMs : null,
       appliedStructureId: typeof tSrc.appliedStructureId === "string" && tSrc.appliedStructureId ? tSrc.appliedStructureId : null,
-      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : ""
+      appliedStructureName: typeof tSrc.appliedStructureName === "string" ? tSrc.appliedStructureName : "",
+      scheduledStartAt: (typeof tSrc.scheduledStartAt === "number" && Number.isFinite(tSrc.scheduledStartAt) && tSrc.scheduledStartAt > 0) ? tSrc.scheduledStartAt : null,
+      autoStart: !!tSrc.autoStart,
+      chips: normalizeChips(tSrc.chips)
     };
 
     /* 保存済みストラクチャー: 1件ずつ検証して壊れた要素だけ除外 */
@@ -422,6 +427,7 @@ function parseTournamentState(rawInput, options){
           addonChips: wholeNumber(sv.addonChips, 0, 0),
           addonUntil: wholeNumber(sv.addonUntil, 0, 0),
           gen: normalizeGenObject(sv.gen),
+          chips: normalizeChips(sv.chips),
           levels: svLevels
         });
       });
@@ -435,6 +441,7 @@ function parseTournamentState(rawInput, options){
         addonChips: parsed.timer.addonChips || 0,
         addonUntil: parsed.timer.addonUntil || 0,
         gen: genFromLegacy,
+        chips: cloneChips(parsed.timer.chips),
         levels: cloneLevels(parsed.timer.levels)
       };
       cleanSaved = [appliedSaved];
@@ -519,8 +526,11 @@ function parseTournamentState(rawInput, options){
               levelMin: edGen.levelMin,
               targetHours: edGen.targetHours,
               breakEvery: edGen.breakEvery,
-              breakMin: edGen.breakMin
+              breakMin: edGen.breakMin,
+              startBB: edGen.startBB || 150,
+              minChip: edGen.minChip || 1
             },
+            chips: normalizeChips(rawEd.chips),
             levels: edLevels
           };
         }
@@ -3786,7 +3796,7 @@ function snapBB(target, prev){
    levels は [分, SB, BB, Ante, ブレイクなら1]。
    ================================================================ */
 function defaultGenParams(){
-  return {levelMin:30, targetHours:6, breakEvery:4, breakMin:10};
+  return {levelMin:30, targetHours:6, breakEvery:4, breakMin:10, startBB:150, minChip:1};
 }
 function cloneLevels(levels){
   return (Array.isArray(levels) ? levels : []).filter(Array.isArray).map(function(l){ return l.slice(); });
@@ -3816,6 +3826,115 @@ function presetSavedStructure(){
     gen: defaultGenParams(), levels: timerPresetLevels()
   };
 }
+/* チップの色・点数と色替え判定 (#50) */
+function normalizeChips(arr){
+  if(!Array.isArray(arr)) return [];
+  var out = [];
+  for(var i = 0; i < arr.length && out.length < 20; i++){
+    var c = arr[i];
+    if(!c || typeof c !== "object" || Array.isArray(c)) continue;
+    var val = Number(c.value);
+    if(!Number.isFinite(val) || val <= 0) continue;
+    var color = (typeof c.color === "string" && /^#[0-9a-fA-F]{6}$/.test(c.color.trim()))
+      ? c.color.trim().toLowerCase() : "#888888";
+    var colorName = (typeof c.colorName === "string" ? c.colorName.trim() : "").slice(0, 20);
+    out.push({ color: color, colorName: colorName, value: val });
+  }
+  out.sort(function(a, b){ return a.value - b.value; });
+  return out;
+}
+function cloneChips(arr){
+  return normalizeChips(arr).map(function(c){
+    return { color: c.color, colorName: c.colorName, value: c.value };
+  });
+}
+function computeColorUpChips(levels, curIdx, rawChips){
+  var chips = normalizeChips(rawChips);
+  if(!chips.length || !Array.isArray(levels) || !levels.length) return null;
+  var idx = Math.max(0, Math.min(levels.length - 1, curIdx | 0));
+  var isAtBreak = levels[idx] && levels[idx][4] === 1;
+  var targetBreakIdx = -1;
+  if(isAtBreak){
+    targetBreakIdx = idx;
+  }else{
+    for(var i = idx + 1; i < levels.length; i++){
+      if(levels[i][4] === 1){ targetBreakIdx = i; break; }
+    }
+  }
+  if(targetBreakIdx < 0) return null;
+  var futureVals = [];
+  for(var j = targetBreakIdx + 1; j < levels.length; j++){
+    var lv = levels[j];
+    if(lv[4] === 1) continue;
+    [lv[1], lv[2], lv[3]].forEach(function(v){
+      var n = Number(v);
+      if(Number.isFinite(n) && n > 0) futureVals.push(n);
+    });
+  }
+  if(!futureVals.length) return null;
+  /* 最小の「以降の全ブラインド・アンティを割り切れるチップ」を探し、それより小さいチップだけを色替え対象にする */
+  var minKeepIdx = 0;
+  for(var k = chips.length - 1; k >= 0; k--){
+    var unit = chips[k].value;
+    var allDiv = futureVals.every(function(v){
+      var r = Math.abs(v / unit - Math.round(v / unit));
+      return r < 1e-6;
+    });
+    if(allDiv){
+      minKeepIdx = k;
+      break;
+    }
+  }
+  var toRemove = chips.slice(0, minKeepIdx);
+  if(!toRemove.length) return null;
+  return {
+    breakIdx: targetBreakIdx,
+    isAtBreak: isAtBreak,
+    chipsToRemove: toRemove
+  };
+}
+function chipLabel(c){
+  return (c.colorName ? c.colorName + " " : "") + fmtTimerNum(c.value);
+}
+function renderChipsBar(barId, listId, alertId, levels, curIdx, rawChips){
+  var bar = $(barId), list = $(listId), alertEl = $(alertId);
+  if(!bar || !list || !alertEl) return;
+  var chips = normalizeChips(rawChips);
+  if(!chips.length){
+    bar.hidden = true;
+    list.innerHTML = "";
+    alertEl.hidden = true;
+    alertEl.textContent = "";
+    return;
+  }
+  var cu = computeColorUpChips(levels, curIdx, chips);
+  var cuSet = {};
+  if(cu){
+    cu.chipsToRemove.forEach(function(c){ cuSet[c.value + "|" + c.colorName] = true; });
+  }
+  bar.hidden = false;
+  list.innerHTML = chips.map(function(c){
+    var isCu = !!cuSet[c.value + "|" + c.colorName];
+    return '<span class="tm-chip-item' + (isCu ? ' is-colorup' : '') + '">' +
+      '<span class="tm-chip-dot" style="background:' + esc(c.color) + '" aria-hidden="true"></span>' +
+      (c.colorName ? '<span>' + esc(c.colorName) + '</span>' : '') +
+      '<span class="tm-chip-val">' + esc(fmtTimerNum(c.value)) + '</span>' +
+      '</span>';
+  }).join("");
+  if(cu && cu.chipsToRemove.length){
+    var names = cu.chipsToRemove.map(chipLabel).join("・");
+    alertEl.textContent = cu.isAtBreak
+      ? "色替えタイミング: " + names + " を回収してください"
+      : "次のブレイクで色替え: " + names;
+    alertEl.classList.toggle("is-now", cu.isAtBreak);
+    alertEl.hidden = false;
+  }else{
+    alertEl.hidden = true;
+    alertEl.textContent = "";
+    alertEl.classList.remove("is-now");
+  }
+}
+
 function editorFromSaved(sv, playerCount, playersManual){
   return {
     id: sv.id, name: sv.name,
@@ -3825,8 +3944,11 @@ function editorFromSaved(sv, playerCount, playersManual){
       levelMin: (sv.gen && sv.gen.levelMin) || 30,
       targetHours: (sv.gen && sv.gen.targetHours) || 6,
       breakEvery: (sv.gen && sv.gen.breakEvery) || 4,
-      breakMin: sv.gen && sv.gen.breakMin != null ? sv.gen.breakMin : 10
+      breakMin: sv.gen && sv.gen.breakMin != null ? sv.gen.breakMin : 10,
+      startBB: (sv.gen && sv.gen.startBB) || 150,
+      minChip: (sv.gen && sv.gen.minChip) || 1
     },
+    chips: cloneChips(sv.chips),
     levels: cloneLevels(sv.levels)
   };
 }
@@ -3893,44 +4015,83 @@ function editorDirty(){
       levels: normalizeLevels(sv.levels)
     });
 }
+function snapBlindStep(raw, minChip, minAllowed){
+  var chip = Math.max(1, Math.round(Number(minChip) || 1));
+  var step = chip * 2; /* SB=BB/2 も最小チップの倍数になるように BB は 2*minChip の倍数で揃える */
+  var base = Math.max(Number(minAllowed) || step, Number(raw) || step);
+  var nice = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+  var scaled = base / chip;
+  var exp = Math.pow(10, Math.floor(Math.log10(Math.max(1, scaled))));
+  var best = null;
+  for(var p = exp / 10; p <= exp * 100 && best == null; p *= 10){
+    for(var i = 0; i < nice.length; i++){
+      var cand = Math.round(nice[i] * p) * chip;
+      if(cand >= base && cand % step === 0){
+        best = cand;
+        break;
+      }
+    }
+  }
+  if(best == null){
+    best = Math.ceil(base / step) * step;
+  }
+  return Math.max(step, best);
+}
 /* 生成は下書きの表に入れるだけ。保存・適用は別操作 */
 function generateStructure(){
   var ed = state.structureEditor, gen = ed.gen;
-  var stack = Math.max(1, ed.stack||300);
-  var players = Math.max(2, gen.playerCount||2);
-  var levelMin = Math.max(1, gen.levelMin||30);
-  var targetMin = Math.max(levelMin, (gen.targetHours||6)*60);
-  var breakEvery = Math.max(1, gen.breakEvery||4);
-  var breakMin = Math.max(0, gen.breakMin||0);
+  var stack = Math.max(1, Number(ed.stack) || 300);
+  var players = Math.max(2, Number(gen.playerCount) || 2);
+  var levelMin = Math.max(1, Number(gen.levelMin) || 30);
+  var targetMin = Math.max(levelMin, (Number(gen.targetHours) || 6) * 60);
+  var breakEvery = Math.max(1, Number(gen.breakEvery) || 4);
+  var breakMin = Math.max(0, Number(gen.breakMin) || 0);
+  var startBBCount = Math.max(10, Math.min(1000, Number(gen.startBB) || 150));
+  var minChip = Math.max(1, Math.round(Number(gen.minChip) || 1));
 
   /* 目標時間に収まるレベル数を数える（ブレイク込み） */
   var levelCount = 0, elapsed = 0;
   while(true){
-    var need = levelMin + ((levelCount>0 && levelCount % breakEvery === 0) ? breakMin : 0);
+    var need = levelMin + ((levelCount > 0 && levelCount % breakEvery === 0) ? breakMin : 0);
     if(elapsed + need > targetMin && levelCount >= 1) break;
     elapsed += need; levelCount++;
     if(levelCount >= 60) break;
   }
 
-  /* 最終レベルの目安: 総チップの1/20 ≒ ヘッズアップ平均スタック10BB。
-     そこへ届く上昇率を逆算し、急すぎ/緩すぎを抑える。 */
+  var step = minChip * 2;
+  var startBB = snapBlindStep(Math.max(step, stack / startBBCount), minChip, step);
+  /* 最終レベルの目安: 総チップの1/20 ≒ ヘッズアップ平均スタック10BB */
   var totalChips = stack * players;
-  var finalBB = Math.max(4, totalChips / 20);
-  var growth = levelCount > 1 ? Math.pow(finalBB/2, 1/(levelCount-1)) : 1.4;
-  growth = Math.min(1.65, Math.max(1.2, growth));
+  var targetFinalBB = Math.max(startBB * 2, totalChips / 20);
+  var rawGrowth = levelCount > 1 ? Math.pow(targetFinalBB / startBB, 1 / (levelCount - 1)) : 1.4;
+  var growth = Math.min(2.0, Math.max(1.2, rawGrowth));
 
-  var levels = [], bb = 2;
-  for(var lv=1; lv<=levelCount; lv++){
-    if(lv > 1 && (lv-1) % breakEvery === 0 && breakMin > 0)
-      levels.push([breakMin,0,0,0,1]);
-    /* 目標額は開始額から直接計算し、丸め誤差を積み上げない */
-    if(lv > 1) bb = snapBB(2 * Math.pow(growth, lv-1), bb);
-    levels.push([levelMin, bb/2, bb, bb, 0]);
+  var levels = [], bb = startBB;
+  for(var lv = 1; lv <= levelCount; lv++){
+    if(lv > 1 && (lv - 1) % breakEvery === 0 && breakMin > 0)
+      levels.push([breakMin, 0, 0, 0, 1]);
+    if(lv > 1){
+      var nextTarget = startBB * Math.pow(growth, lv - 1);
+      bb = snapBlindStep(nextTarget, minChip, bb + step);
+    }
+    levels.push([levelMin, bb / 2, bb, bb, 0]);
   }
   ed.levels = levels;
+
+  var warnEl = $("gen-warn");
+  if(warnEl){
+    if(bb < targetFinalBB * 0.65 || rawGrowth > 2.0){
+      warnEl.textContent = "設定した総時間では終盤の目安ブラインド（BB " + fmtTimerNum(Math.round(targetFinalBB)) +
+        " 前後）まで上げきれない可能性があります。目標時間または開始BB数・1レベルの時間を見直してください。";
+      warnEl.hidden = false;
+    }else{
+      warnEl.textContent = "";
+      warnEl.hidden = true;
+    }
+  }
   save(); renderAll();
   renderStructureEditor(true);
-  toast(levelCount + "レベルで生成しました。名前をつけて保存してください");
+  toast(levelCount + "レベル（" + fmtTimerNum(startBB / 2) + "/" + fmtTimerNum(startBB) + "〜）で生成しました");
 }
 function fmtClock(min){
   var h = Math.floor(min/60), m = min%60;
@@ -3964,7 +4125,9 @@ function timerDefaultState(){
     name: "例",
     stack: 300, addonChips: 300, addonUntil: 12, addons: 0,
     levels: timerPresetLevels(),
-    lv: 0, running: false, endsAt: null, remainMs: null
+    lv: 0, running: false, endsAt: null, remainMs: null,
+    scheduledStartAt: null, autoStart: false,
+    chips: []
   };
 }
 /* ストラクチャータブの生成結果 -> タイマーのレベル形式 */
@@ -4020,12 +4183,410 @@ function fmtTimerClock(ms){
 }
 function fmtTimerNum(n){ return Number(n||0).toLocaleString("en-US"); }
 
+/* ---- 通知音エンジン (#10) ---- */
+var SOUND_SETTINGS_KEY = "dealth-sound-settings-v1";
+var CHILD_SOUND_KEY = "dealth-child-sound-v1";
+var CHILD_WAKELOCK_KEY = "dealth-child-wakelock-v1";
+var tmAudioCtx = null;
+var timerLastFinished = false;
+var timerWarn1mPlayedIdx = -1;
+var childTimerLastFinished = false;
+
+function readSoundSettings(){
+  var def = {enabled: true, volume: 0.7, warn1m: true};
+  try{
+    var raw = JSON.parse(localStorage.getItem(SOUND_SETTINGS_KEY) || "null");
+    if(!isPlainObject(raw)) return def;
+    return {
+      enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+      volume: (typeof raw.volume === "number" && Number.isFinite(raw.volume))
+        ? Math.min(1, Math.max(0, raw.volume)) : 0.7,
+      warn1m: typeof raw.warn1m === "boolean" ? raw.warn1m : true
+    };
+  }catch(e){ return def; }
+}
+function saveSoundSettings(s){
+  try{ localStorage.setItem(SOUND_SETTINGS_KEY, JSON.stringify(s)); }catch(e){}
+}
+function readChildSoundEnabled(){
+  try{ return localStorage.getItem(CHILD_SOUND_KEY) === "1"; }catch(e){ return false; }
+}
+function saveChildSoundEnabled(on){
+  try{ localStorage.setItem(CHILD_SOUND_KEY, on ? "1" : "0"); }catch(e){}
+}
+function readChildWakeLockEnabled(){
+  try{ return localStorage.getItem(CHILD_WAKELOCK_KEY) === "1"; }catch(e){ return false; }
+}
+function saveChildWakeLockEnabled(on){
+  try{ localStorage.setItem(CHILD_WAKELOCK_KEY, on ? "1" : "0"); }catch(e){}
+}
+function setSoundBlockedHint(blocked){
+  var el = IS_CHILD ? $("child-sound-blocked-note") : $("tm-sound-blocked-note");
+  if(el) el.hidden = !blocked;
+}
+function unlockTimerAudio(){
+  try{
+    if(navigator.audioSession && "type" in navigator.audioSession){
+      navigator.audioSession.type = "playback";
+    }
+  }catch(e){}
+  try{
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return false;
+    if(!tmAudioCtx) tmAudioCtx = new AC();
+    if(tmAudioCtx.state === "suspended"){
+      tmAudioCtx.resume().then(function(){
+        setSoundBlockedHint(false);
+      }).catch(function(){});
+    }else{
+      setSoundBlockedHint(false);
+    }
+    return true;
+  }catch(e){ return false; }
+}
+function playTimerSound(kind, isChild){
+  var vol = 0.7;
+  if(isChild){
+    if(!readChildSoundEnabled()) return;
+  }else{
+    var s = readSoundSettings();
+    if(!s.enabled) return;
+    vol = s.volume;
+  }
+  if(vol <= 0) return;
+  if(!unlockTimerAudio() || !tmAudioCtx || tmAudioCtx.state === "suspended"){
+    setSoundBlockedHint(true);
+    return;
+  }
+  setSoundBlockedHint(false);
+  var now = tmAudioCtx.currentTime;
+  var tones = kind === "warn1m" ? [[880, 0, 0.14]]
+    : kind === "break" ? [[660, 0, 0.18], [523, 0.22, 0.28]]
+    : kind === "finish" ? [[523, 0, 0.2], [659, 0.2, 0.2], [784, 0.4, 0.45]]
+    : [[587, 0, 0.16], [880, 0.18, 0.34]];
+  tones.forEach(function(spec){
+    var osc = tmAudioCtx.createOscillator();
+    var gain = tmAudioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(spec[0], now + spec[1]);
+    gain.gain.setValueAtTime(0.0001, now + spec[1]);
+    gain.gain.linearRampToValueAtTime(vol * 0.35, now + spec[1] + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + spec[1] + spec[2]);
+    osc.connect(gain);
+    gain.connect(tmAudioCtx.destination);
+    osc.start(now + spec[1]);
+    osc.stop(now + spec[1] + spec[2] + 0.02);
+  });
+}
+function syncSoundSettingsUI(){
+  var s = readSoundSettings();
+  if($("tm-sound-enabled")) $("tm-sound-enabled").checked = s.enabled;
+  if($("tm-sound-warn1m")) $("tm-sound-warn1m").checked = s.warn1m;
+  if($("tm-sound-volume")) $("tm-sound-volume").value = String(Math.round(s.volume * 100));
+  if($("tm-sound-volume-val")) $("tm-sound-volume-val").textContent = Math.round(s.volume * 100) + "%";
+}
+
+/* ---- 画面スリープ防止（Screen Wake Lock API） (#13) ---- */
+var wakeLockSentinel = null;
+var wakeLockWanted = false;
+function setWakeLockNote(msg){
+  var el = IS_CHILD ? $("child-wakelock-note") : $("tm-wakelock-note");
+  if(!el) return;
+  if(msg){
+    el.textContent = msg;
+    el.hidden = false;
+  }else{
+    el.textContent = "";
+    el.hidden = true;
+  }
+}
+async function syncWakeLock(shouldKeepAwake){
+  wakeLockWanted = !!shouldKeepAwake;
+  if(!wakeLockWanted){
+    if(wakeLockSentinel){
+      try{ await wakeLockSentinel.release(); }catch(e){}
+      wakeLockSentinel = null;
+    }
+    setWakeLockNote("");
+    return;
+  }
+  if(!("wakeLock" in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function"){
+    setWakeLockNote("この端末・ブラウザは画面の常時点灯に対応していません。端末の自動ロックをオフにしてください。");
+    return;
+  }
+  if(document.visibilityState !== "visible") return;
+  if(wakeLockSentinel && !wakeLockSentinel.released) return;
+  try{
+    wakeLockSentinel = await navigator.wakeLock.request("screen");
+    setWakeLockNote("");
+    wakeLockSentinel.addEventListener("release", function(){
+      wakeLockSentinel = null;
+    });
+  }catch(e){
+    setWakeLockNote("画面の常時点灯を開始できませんでした（省電力モード等の可能性があります）。端末の自動ロックをオフにしてください。");
+  }
+}
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState === "visible" && wakeLockWanted){
+    syncWakeLock(true);
+  }
+});
+
 var timerLastIdx = -1;
+var tmJumpManual = false;
+var timerConfirmHandlers = null;
+var structureUndoSnapshot = null;
+var structureUndoTimer = null;
+
+function formatTimerLevelLabel(levels, idx){
+  var arr = Array.isArray(levels) ? levels : [];
+  if(!arr.length || idx < 0 || idx >= arr.length) return "LEVEL 1";
+  if(arr[idx][4] === 1) return "BREAK（" + arr[idx][0] + "分）";
+  var pn = 0;
+  for(var i = 0; i <= idx; i++){
+    if(arr[i] && arr[i][4] !== 1) pn++;
+  }
+  return "LEVEL " + pn + "（" + fmtTimerNum(arr[idx][1]) + "/" + fmtTimerNum(arr[idx][2]) + "）";
+}
+function isTimerInProgress(now){
+  var t = state.timer;
+  var eff = timerEffective(now || Date.now());
+  if(eff.finished) return false;
+  var dur = timerLevelDurMs(eff.idx);
+  return eff.running || eff.idx > 0 || (t.remainMs != null && t.remainMs < dur);
+}
+function closeTimerConfirm(){
+  var modal = $("timer-confirm-modal");
+  if(modal) modal.hidden = true;
+  timerConfirmHandlers = null;
+}
+function openTimerConfirm(opts){
+  var modal = $("timer-confirm-modal");
+  if(!modal) return;
+  $("timer-confirm-title").textContent = opts.title || "確認";
+  $("timer-confirm-body").textContent = opts.body || "";
+  var okBtn = $("timer-confirm-ok");
+  okBtn.textContent = opts.okLabel || "実行する";
+  okBtn.className = opts.okDanger ? "danger" : "primary";
+  var altBtn = $("timer-confirm-alt");
+  if(opts.altLabel && typeof opts.onAlt === "function"){
+    altBtn.textContent = opts.altLabel;
+    altBtn.hidden = false;
+  }else{
+    altBtn.hidden = true;
+  }
+  $("timer-confirm-cancel").textContent = opts.cancelLabel || "キャンセル";
+  timerConfirmHandlers = {
+    onOk: opts.onOk || null,
+    onAlt: opts.onAlt || null,
+    onCancel: opts.onCancel || null
+  };
+  modal.hidden = false;
+  okBtn.focus();
+}
+function hideStructureUndoBanner(){
+  structureUndoSnapshot = null;
+  clearTimeout(structureUndoTimer);
+  var banner = $("tm-structure-undo-banner");
+  if(banner) banner.hidden = true;
+}
+function showStructureUndoBanner(prevSnap, nextName){
+  structureUndoSnapshot = prevSnap;
+  clearTimeout(structureUndoTimer);
+  var banner = $("tm-structure-undo-banner");
+  var text = $("tm-structure-undo-text");
+  if(text) text.textContent = "「" + nextName + "」に切り替えました。誤って切り替えた場合は元に戻せます。";
+  if(banner) banner.hidden = false;
+  structureUndoTimer = setTimeout(hideStructureUndoBanner, 30000);
+}
+function restoreStructureUndo(){
+  if(!structureUndoSnapshot) return;
+  var snap = structureUndoSnapshot;
+  hideStructureUndoBanner();
+  var t = state.timer;
+  t.levels = normalizeLevels(snap.levels);
+  t.stack = snap.stack;
+  t.addonChips = snap.addonChips;
+  t.addonUntil = snap.addonUntil;
+  t.appliedStructureId = snap.appliedStructureId;
+  t.appliedStructureName = snap.appliedStructureName;
+  t.chips = cloneChips(snap.chips);
+  t.lv = Math.min(Math.max(0, snap.lv), t.levels.length - 1);
+  if(snap.running && snap.remainMs != null){
+    t.running = true;
+    t.endsAt = Date.now() + Math.max(0, snap.remainMs);
+    t.remainMs = null;
+  }else{
+    t.running = false;
+    t.endsAt = null;
+    t.remainMs = snap.remainMs;
+  }
+  tmJumpManual = false;
+  timerLastIdx = t.lv;
+  save(); renderAll();
+  toast("前のストラクチャー・レベル・残り時間に戻しました");
+}
+
+/* 終了予定時刻・次のブレイク時刻・開始前カウントダウン計算 (#43, #44) */
+function fmtTimeOfDay(ms){
+  var d = new Date(ms);
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+function fmtDateTimeLabel(ms){
+  var d = new Date(ms);
+  return (d.getMonth() + 1) + "/" + d.getDate() + " " + fmtTimeOfDay(ms);
+}
+function formatDatetimeLocalValue(ms){
+  var d = new Date(ms);
+  return d.getFullYear() + "-" +
+    String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0") + "T" +
+    String(d.getHours()).padStart(2, "0") + ":" +
+    String(d.getMinutes()).padStart(2, "0");
+}
+function isBeforeTimerStart(t, eff){
+  if(!t || !t.levels || !t.levels.length || eff.finished) return false;
+  var dur0 = timerLevelDurMs(0);
+  return !t.running && eff.idx === 0 && (t.remainMs == null || t.remainMs >= dur0);
+}
+function computeTimerSchedule(now, eff){
+  var t = state.timer;
+  var levels = t.levels || [];
+  var rows = [];
+  if(!levels.length || eff.finished){
+    return { rows: rows, nextBreakAt: null, estEndAt: now, isBeforeStart: false, usesScheduledStart: false };
+  }
+  var isBeforeStart = isBeforeTimerStart(t, eff);
+  var usesScheduledStart = isBeforeStart && typeof t.scheduledStartAt === "number" &&
+    Number.isFinite(t.scheduledStartAt) && now < t.scheduledStartAt;
+  var cursor = usesScheduledStart ? t.scheduledStartAt : now;
+  var playNo = 0;
+  for(var p = 0; p < eff.idx; p++){
+    if(levels[p][4] !== 1) playNo++;
+  }
+  var nextBreakAt = null;
+  for(var i = eff.idx; i < levels.length; i++){
+    var lv = levels[i];
+    var isBrk = lv[4] === 1;
+    if(!isBrk) playNo++;
+    var durMs = (i === eff.idx && !usesScheduledStart) ? Math.max(0, eff.remainMs) : (Number(lv[0]) || 0) * 60000;
+    var startAt = cursor;
+    var endAt = cursor + durMs;
+    if(i > eff.idx && isBrk && nextBreakAt === null) nextBreakAt = startAt;
+    rows.push({
+      idx: i,
+      label: isBrk ? "BREAK" : "LV " + playNo,
+      isBreak: isBrk,
+      durMin: Number(lv[0]) || 0,
+      sb: lv[1],
+      bb: lv[2],
+      ante: lv[3],
+      startAt: startAt,
+      endAt: endAt,
+      isCurrent: i === eff.idx
+    });
+    cursor = endAt;
+  }
+  return {
+    rows: rows,
+    nextBreakAt: nextBreakAt,
+    estEndAt: cursor,
+    isBeforeStart: isBeforeStart,
+    usesScheduledStart: usesScheduledStart
+  };
+}
+var lastScheduleSig = "";
+function syncScheduledStartInputs(){
+  var inp = $("tm-start-at");
+  var autoChk = $("tm-auto-start");
+  var t = state.timer;
+  if(inp && document.activeElement !== inp){
+    var nextVal = (typeof t.scheduledStartAt === "number" && Number.isFinite(t.scheduledStartAt))
+      ? formatDatetimeLocalValue(t.scheduledStartAt) : "";
+    if(inp.value !== nextVal) inp.value = nextVal;
+  }
+  if(autoChk && document.activeElement !== autoChk){
+    autoChk.checked = !!t.autoStart;
+  }
+}
+
+function updateMiniTimerBar(eff, L, isBreak, playNo, isPaused, countdownMs){
+  var lvEl = $("mini-timer-level");
+  var stEl = $("mini-timer-state");
+  var clkEl = $("mini-timer-clock");
+  var blEl = $("mini-timer-blinds");
+  var playEl = $("mini-timer-play");
+  if(!lvEl || !clkEl || !blEl || !playEl) return;
+  if(countdownMs != null){
+    lvEl.textContent = "開始まで";
+    lvEl.classList.remove("is-break");
+    if(stEl){
+      stEl.textContent = state.timer.autoStart ? "自動開始" : "開始待ち";
+      stEl.hidden = false;
+    }
+    clkEl.textContent = fmtTimerClock(countdownMs);
+    blEl.textContent = L && L[4] !== 1 ? fmtTimerNum(L[1]) + " / " + fmtTimerNum(L[2]) : "—";
+    playEl.textContent = "▶";
+    playEl.setAttribute("aria-label", "タイマー開始");
+    playEl.classList.remove("is-running");
+    return;
+  }
+  lvEl.textContent = eff.finished ? "FINISHED" : isBreak ? "BREAK" : "LEVEL " + playNo;
+  lvEl.classList.toggle("is-break", !!isBreak && !eff.finished);
+  if(stEl){
+    if(eff.finished){
+      stEl.textContent = "終了";
+      stEl.hidden = false;
+    }else if(isPaused){
+      stEl.textContent = "一時停止";
+      stEl.hidden = false;
+    }else if(!eff.running){
+      stEl.textContent = "開始前";
+      stEl.hidden = false;
+    }else{
+      stEl.hidden = true;
+    }
+  }
+  clkEl.textContent = fmtTimerClock(eff.remainMs);
+  blEl.textContent = (isBreak || eff.finished || !L) ? "—" : fmtTimerNum(L[1]) + " / " + fmtTimerNum(L[2]);
+  playEl.textContent = eff.running ? "❚❚" : "▶";
+  playEl.setAttribute("aria-label", eff.running ? "タイマー一時停止" : "タイマー開始");
+  playEl.classList.toggle("is-running", !!eff.running);
+}
+
 function renderTimer(){
   var t = state.timer;
   if(!t.levels.length) return;
   var now = Date.now();
   var eff = timerEffective(now);
+
+  /* 開始予定時刻の自動開始・カウントダウン判定 (#44) */
+  var countdownMs = null;
+  var startStatusMsg = "";
+  if(isBeforeTimerStart(t, eff) && typeof t.scheduledStartAt === "number" && Number.isFinite(t.scheduledStartAt)){
+    if(now < t.scheduledStartAt){
+      countdownMs = t.scheduledStartAt - now;
+      startStatusMsg = "開始予定: " + fmtDateTimeLabel(t.scheduledStartAt) +
+        (t.autoStart ? "（時刻になると自動で開始します）" : "（時刻になったら再生ボタンで開始）");
+    }else if(t.autoStart){
+      t.running = true;
+      t.endsAt = t.scheduledStartAt + timerLevelDurMs(0);
+      t.remainMs = null;
+      t.scheduledStartAt = null;
+      save();
+      eff = timerEffective(now);
+      if(!IS_CHILD) syncWakeLock(true);
+    }else{
+      startStatusMsg = "開始予定時刻（" + fmtDateTimeLabel(t.scheduledStartAt) + "）です。再生ボタンを押して開始してください。";
+    }
+  }
+  syncScheduledStartInputs();
+  var statusEl = $("tm-start-at-status");
+  if(statusEl){
+    statusEl.hidden = !startStatusMsg;
+    if(startStatusMsg) statusEl.textContent = startStatusMsg;
+  }
+
   var L = t.levels[eff.idx];
   var isBreak = L && L[4] === 1;
   var playNo = 0, playNumbers = [];
@@ -4037,19 +4598,42 @@ function renderTimer(){
     var browserTitle=tournamentTitle+" — DEALTH";
     if(document.title!==browserTitle)document.title=browserTitle;
   }
-  $("tm-level").textContent = eff.finished ? "FINISHED"
+  $("tm-level").textContent = countdownMs != null ? "開始まで"
+    : eff.finished ? "FINISHED"
     : isBreak ? "BREAK" : "LEVEL " + playNumbers[eff.idx];
   var dur = timerLevelDurMs(eff.idx);
-  $("tm-paused").hidden = !(!t.running && !eff.finished &&
-    t.remainMs != null && t.remainMs < dur);
+  var isPaused = !t.running && !eff.finished && t.remainMs != null && t.remainMs < dur;
+  $("tm-paused").hidden = !isPaused;
   var clockEl = $("tm-clock");
-  clockEl.textContent = fmtTimerClock(eff.remainMs);
-  if(timerLastIdx !== -1 && eff.idx !== timerLastIdx){
+  clockEl.textContent = fmtTimerClock(countdownMs != null ? countdownMs : eff.remainMs);
+
+  /* レベル切替・ブレイク開始／終了・最終レベル終了の点滅と通知音（手動移動時は鳴らさない） */
+  if(eff.finished && !timerLastFinished && timerLastIdx !== -1){
     clockEl.classList.remove("flash"); void clockEl.offsetWidth; clockEl.classList.add("flash");
+    if(t.running) playTimerSound("finish", false);
+  }else if(timerLastIdx !== -1 && eff.idx !== timerLastIdx){
+    clockEl.classList.remove("flash"); void clockEl.offsetWidth; clockEl.classList.add("flash");
+    if(t.running){
+      playTimerSound(isBreak ? "break" : "level", false);
+    }
+    timerWarn1mPlayedIdx = -1;
+  }else if(eff.running && !isBreak && !eff.finished && dur > 60000 &&
+           eff.remainMs <= 60000 && eff.remainMs > 55000 && timerWarn1mPlayedIdx !== eff.idx){
+    timerWarn1mPlayedIdx = eff.idx;
+    if(readSoundSettings().warn1m) playTimerSound("warn1m", false);
   }
   timerLastIdx = eff.idx;
+  timerLastFinished = !!eff.finished;
+
+  if(!IS_CHILD){
+    var wantWake = !!eff.running;
+    if(wantWake !== wakeLockWanted) syncWakeLock(wantWake);
+  }
+  updateMiniTimerBar(eff, L, isBreak, playNumbers[eff.idx] || 1, isPaused, countdownMs);
+
   $("tm-progress").style.width =
-    (dur > 0 ? Math.max(0, Math.min(100, 100*(1 - eff.remainMs/dur))) : 100) + "%";
+    (countdownMs != null ? "0%" :
+      (dur > 0 ? Math.max(0, Math.min(100, 100*(1 - eff.remainMs/dur))) : 100) + "%");
 
   if(isBreak || eff.finished){
     $("tm-blinds").textContent = "—";
@@ -4065,11 +4649,69 @@ function renderTimer(){
   $("tm-next").textContent = nxt
     ? fmtTimerNum(nxt[1]) + " / " + fmtTimerNum(nxt[2]) + " (" + fmtTimerNum(nxt[3]) + ")"
     : "—";
+  renderChipsBar("tm-chips-bar", "tm-chips-list", "tm-colorup-alert", t.levels, eff.idx, t.chips);
 
   /* カウンターは参加者データ連動。REBUYでENTRIES（分母）が増える */
   var ent = entriesCount(), bust = bustsCount(), remain = alivePlayers().length;
   var nb = timerNextBreakMs(now);
+  var sched = computeTimerSchedule(now, eff);
   $("tm-next-break").textContent = nb == null ? "—" : fmtTimerClock(nb);
+  var nbAtEl = $("tm-next-break-at");
+  if(nbAtEl){
+    if(eff.finished || nb == null){
+      nbAtEl.textContent = "";
+    }else if(isBreak){
+      nbAtEl.textContent = "ブレイク中";
+    }else if(sched.nextBreakAt != null){
+      nbAtEl.textContent = "予定 " + fmtTimeOfDay(sched.nextBreakAt);
+    }else{
+      nbAtEl.textContent = "";
+    }
+  }
+  var estEndEl = $("tm-est-end");
+  var estEndNoteEl = $("tm-est-end-note");
+  if(estEndEl){
+    estEndEl.textContent = eff.finished ? "終了" : fmtTimeOfDay(sched.estEndAt);
+  }
+  if(estEndNoteEl){
+    if(eff.finished){
+      estEndNoteEl.textContent = "";
+    }else if(sched.isBeforeStart && !sched.usesScheduledStart){
+      estEndNoteEl.textContent = "予定（今すぐ開始した場合）";
+    }else{
+      estEndNoteEl.textContent = "予定";
+    }
+  }
+  var schedListEl = $("tm-schedule-list");
+  var schedNoteEl = $("tm-schedule-note");
+  if(schedListEl){
+    var sig = eff.finished ? "fin" : sched.rows.map(function(r){
+      return r.idx + ":" + fmtTimeOfDay(r.startAt) + ":" + r.durMin + ":" + r.sb + "/" + r.bb + "/" + r.ante;
+    }).join("|");
+    if(sig !== lastScheduleSig){
+      lastScheduleSig = sig;
+      if(schedNoteEl){
+        schedNoteEl.textContent = eff.finished ? "すべてのレベルが終了しました。"
+          : (sched.isBeforeStart && !sched.usesScheduledStart
+              ? "今すぐ開始した場合の予定時刻です（最終レベル終了予定 " + fmtTimeOfDay(sched.estEndAt) + "）。"
+              : "現在の残り時間から計算した予定時刻です（最終レベル終了予定 " + fmtTimeOfDay(sched.estEndAt) + "）。");
+      }
+      if(eff.finished || !sched.rows.length){
+        schedListEl.innerHTML = "";
+      }else{
+        var sh = '<table class="tm-schedule-table"><thead><tr><th>時刻</th><th>レベル</th><th>ブラインド (BB Ante)</th><th>時間</th></tr></thead><tbody>';
+        sched.rows.forEach(function(r){
+          sh += '<tr class="' + (r.isCurrent ? 'is-current ' : '') + (r.isBreak ? 'is-break' : '') + '">' +
+            '<td>' + fmtTimeOfDay(r.startAt) + '</td>' +
+            '<td>' + esc(r.label) + '</td>' +
+            '<td>' + (r.isBreak ? "ブレイク" : esc(fmtTimerNum(r.sb) + " / " + fmtTimerNum(r.bb) + (Number(r.ante) ? " (" + fmtTimerNum(r.ante) + ")" : ""))) + '</td>' +
+            '<td>' + r.durMin + '分</td></tr>';
+        });
+        sh += '</tbody></table>';
+        schedListEl.innerHTML = sh;
+      }
+    }
+  }
   $("tm-players").textContent = remain;
   $("tm-players-sub").textContent = "/ " + ent;
   var addonTotal = addonsCount();
@@ -4085,20 +4727,36 @@ function renderTimer(){
 
   $("tm-play").textContent = t.running ? "❚❚" : "▶";
   $("tm-play").setAttribute("aria-label", t.running ? "Pause" : "Start");
-  /* ジャンプ先リスト（選択は保持） */
+  /* ジャンプ先リスト: 運営が手動で選んだ間だけその選択を保ち、未選択時は現在のレベルへ追随する（#73） */
   var sel = $("tm-jump"), cur = sel.value;
-  sel.innerHTML = "";
-  var pn = 0;
-  t.levels.forEach(function(lv, i){
-    var opt = document.createElement("option");
-    opt.value = i;
-    if(lv[4] === 1) opt.textContent = "BREAK (" + lv[0] + "分)";
-    else { pn++; opt.textContent = "LEVEL " + pn + " — " + fmtTimerNum(lv[1]) + "/" +
-      fmtTimerNum(lv[2]) + " (" + lv[0] + "分)"; }
-    sel.appendChild(opt);
-  });
-  if(cur !== "" && Number(cur) < t.levels.length) sel.value = cur;
-  else sel.value = String(eff.idx);
+  var needsRebuild = sel.options.length !== t.levels.length;
+  if(!needsRebuild){
+    var pnChk = 0;
+    for(var oi = 0; oi < t.levels.length; oi++){
+      var lChk = t.levels[oi];
+      var expected = lChk[4] === 1
+        ? "BREAK (" + lChk[0] + "分)"
+        : "LEVEL " + (++pnChk) + " — " + fmtTimerNum(lChk[1]) + "/" + fmtTimerNum(lChk[2]) + " (" + lChk[0] + "分)";
+      if(!sel.options[oi] || sel.options[oi].textContent !== expected){ needsRebuild = true; break; }
+    }
+  }
+  if(needsRebuild){
+    sel.innerHTML = "";
+    var pn = 0;
+    t.levels.forEach(function(lv, i){
+      var opt = document.createElement("option");
+      opt.value = i;
+      if(lv[4] === 1) opt.textContent = "BREAK (" + lv[0] + "分)";
+      else { pn++; opt.textContent = "LEVEL " + pn + " — " + fmtTimerNum(lv[1]) + "/" +
+        fmtTimerNum(lv[2]) + " (" + lv[0] + "分)"; }
+      sel.appendChild(opt);
+    });
+  }
+  if(tmJumpManual && cur !== "" && Number(cur) < t.levels.length){
+    sel.value = cur;
+  }else if(document.activeElement !== sel){
+    sel.value = String(eff.idx);
+  }
 }
 function timerFreeze(){
   var eff = timerEffective(Date.now()), t = state.timer;
@@ -4107,31 +4765,207 @@ function timerFreeze(){
   else { t.remainMs = eff.remainMs; t.endsAt = null; }
   if(eff.finished){ t.running = false; t.remainMs = 0; t.endsAt = null; }
 }
+function toggleTimerPlay(){
+  unlockTimerAudio();
+  timerFreeze();
+  var t = state.timer;
+  if(t.running){
+    t.running = false;
+    t.remainMs = Math.max(0, (t.endsAt || Date.now()) - Date.now());
+    t.endsAt = null;
+  }else{
+    var remain = t.remainMs != null ? t.remainMs : timerLevelDurMs(t.lv);
+    if(remain <= 0) remain = timerLevelDurMs(t.lv);
+    t.running = true;
+    t.endsAt = Date.now() + remain;
+    t.remainMs = null;
+    t.scheduledStartAt = null;
+  }
+  save(); renderTimer();
+  syncWakeLock(!!t.running);
+}
 function timerGoto(idx, autoStart){
   var t = state.timer;
   idx = Math.max(0, Math.min(t.levels.length - 1, idx));
   t.lv = idx;
   t.remainMs = timerLevelDurMs(idx);
+  if(idx > 0 || autoStart || t.running) t.scheduledStartAt = null;
   if(autoStart || t.running){
     t.running = true;
     t.endsAt = Date.now() + t.remainMs;
     t.remainMs = null;
   }else t.endsAt = null;
+  tmJumpManual = false;
+  /* 手動で移動したときは通知音を鳴らさない */
+  timerLastIdx = idx;
+  timerLastFinished = false;
+  timerWarn1mPlayedIdx = -1;
+  save(); renderTimer();
+  syncWakeLock(!!t.running);
+}
+/* 残り時間の±1分調整・直接入力（動作／停止の状態は変えず、1分未満でのマイナスは0秒止め） (#42) */
+function adjustTimerRemainMs(deltaMs){
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var t = state.timer;
+  if(eff.finished){
+    toast("全レベルが終了しています");
+    return;
+  }
+  t.lv = eff.idx;
+  var minRemain = (eff.running && deltaMs < 0) ? 1000 : 0;
+  var nextRemain = Math.max(minRemain, eff.remainMs + deltaMs);
+  if(eff.running){
+    t.endsAt = now + nextRemain;
+    t.remainMs = null;
+  }else{
+    t.remainMs = nextRemain;
+    t.endsAt = null;
+  }
+  timerWarn1mPlayedIdx = -1;
   save(); renderTimer();
 }
-/* 保存済みストラクチャーをタイマーに適用（先頭レベル・停止に戻す） */
-function applySavedStructure(sv){
+function parseRemainTimeInput(raw){
+  var s = String(raw || "").trim();
+  if(!s) return null;
+  if(/^\d+$/.test(s)){
+    var minsOnly = Number(s);
+    return Number.isFinite(minsOnly) && minsOnly >= 0 && minsOnly <= 600 ? minsOnly * 60000 : null;
+  }
+  var m = s.match(/^(\d{1,3}):([0-5]?\d)$/);
+  if(m){
+    return (Number(m[1]) * 60 + Number(m[2])) * 1000;
+  }
+  var mh = s.match(/^(\d{1,2}):([0-5]?\d):([0-5]?\d)$/);
+  if(mh){
+    return (Number(mh[1]) * 3600 + Number(mh[2]) * 60 + Number(mh[3])) * 1000;
+  }
+  return null;
+}
+function setTimerRemainFromInput(raw){
+  var ms = parseRemainTimeInput(raw);
+  if(ms == null){
+    toast("MM:SS（例: 15:00）または分数で入力してください");
+    return false;
+  }
+  var now = Date.now();
+  var eff = timerEffective(now);
   var t = state.timer;
+  t.lv = eff.idx;
+  var nextMs = (eff.running && ms === 0) ? 1000 : ms;
+  if(eff.running){
+    t.endsAt = now + nextMs;
+    t.remainMs = null;
+  }else{
+    t.remainMs = nextMs;
+    t.endsAt = null;
+  }
+  timerWarn1mPlayedIdx = -1;
+  save(); renderTimer();
+  toast("残り時間を " + fmtTimerClock(nextMs) + " に設定しました");
+  return true;
+}
+
+/* 全画面表示ボード: Fullscreen API が使えない環境では CSS 固定表示へフォールバック (#14) */
+var activeFallbackFsBoard = null;
+function syncFullscreenButtons(){
+  var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+  [["tm-board","tm-fullscreen-btn"],["child-board","child-fullscreen-btn"]].forEach(function(pair){
+    var b = $(pair[0]), btn = $(pair[1]);
+    if(!b || !btn) return;
+    var on = nativeFs === b || activeFallbackFsBoard === b;
+    b.classList.toggle("is-fullscreen", activeFallbackFsBoard === b);
+    btn.textContent = on ? "終了" : "全画面";
+    btn.setAttribute("aria-label", on ? "全画面を終了" : "全画面表示");
+  });
+}
+function exitBoardFullscreen(){
+  var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+  if(nativeFs){
+    if(document.exitFullscreen) document.exitFullscreen().catch(function(){});
+    else if(document.webkitExitFullscreen) document.webkitExitFullscreen();
+  }
+  activeFallbackFsBoard = null;
+  syncFullscreenButtons();
+}
+function toggleBoardFullscreen(boardEl){
+  if(!boardEl) return;
+  var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+  if(nativeFs === boardEl || activeFallbackFsBoard === boardEl){
+    exitBoardFullscreen();
+    return;
+  }
+  var req = boardEl.requestFullscreen || boardEl.webkitRequestFullscreen;
+  if(typeof req === "function"){
+    try{
+      var p = req.call(boardEl);
+      if(p && typeof p.catch === "function"){
+        p.catch(function(){
+          activeFallbackFsBoard = boardEl;
+          syncFullscreenButtons();
+        });
+      }
+      return;
+    }catch(e){}
+  }
+  activeFallbackFsBoard = boardEl;
+  syncFullscreenButtons();
+}
+document.addEventListener("fullscreenchange", syncFullscreenButtons);
+document.addEventListener("webkitfullscreenchange", syncFullscreenButtons);
+/* 保存済みストラクチャーをタイマーに適用。keepCurrentLevel=true なら今のレベルと残り時間を保つ（#12） */
+function applySavedStructure(sv, keepCurrentLevel){
+  var t = state.timer;
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var prevSnap = {
+    levels: cloneLevels(t.levels),
+    stack: t.stack,
+    addonChips: t.addonChips,
+    addonUntil: t.addonUntil,
+    appliedStructureId: t.appliedStructureId || null,
+    appliedStructureName: t.appliedStructureName || "",
+    chips: cloneChips(t.chips),
+    lv: eff.idx,
+    remainMs: eff.remainMs,
+    running: eff.running
+  };
+  var wasInProgress = isTimerInProgress(now);
   t.levels = normalizeLevels(sv.levels);
   t.stack = sv.stack;
   t.addonChips = sv.addonChips;
   t.addonUntil = sv.addonUntil;
   t.appliedStructureId = sv.id;
   t.appliedStructureName = sv.name;
-  t.lv = 0; t.running = false; t.endsAt = null; t.remainMs = null;
-  timerLastIdx = -1;
+  t.chips = cloneChips(sv.chips);
+  if(keepCurrentLevel && wasInProgress){
+    var nextLv = Math.min(eff.idx, t.levels.length - 1);
+    var nextDur = timerLevelDurMs(nextLv);
+    var keepRemain = Math.min(Math.max(0, eff.remainMs), nextDur);
+    t.lv = nextLv;
+    if(eff.running){
+      t.running = true;
+      t.endsAt = now + keepRemain;
+      t.remainMs = null;
+    }else{
+      t.running = false;
+      t.endsAt = null;
+      t.remainMs = keepRemain;
+    }
+  }else{
+    t.lv = 0; t.running = false; t.endsAt = null; t.remainMs = null;
+  }
+  tmJumpManual = false;
+  timerLastIdx = keepCurrentLevel ? t.lv : -1;
   save(); renderAll();
-  toast("「" + sv.name + "」をタイマーに適用しました");
+  if(wasInProgress){
+    showStructureUndoBanner(prevSnap, sv.name);
+  }else{
+    hideStructureUndoBanner();
+  }
+  toast(keepCurrentLevel
+    ? "今のレベルを保ったまま「" + sv.name + "」に切り替えました"
+    : "「" + sv.name + "」をタイマーに適用しました");
 }
 
 /* ---- ストラクチャータブ: 保存済み一覧 ---- */
@@ -4193,6 +5027,8 @@ function renderStructureEditor(force){
   $("gen-target-hours").value = ed.gen.targetHours;
   $("gen-break-every").value = ed.gen.breakEvery;
   $("gen-break-min").value = ed.gen.breakMin;
+  if($("gen-start-bb")) $("gen-start-bb").value = ed.gen.startBB || 150;
+  if($("gen-min-chip")) $("gen-min-chip").value = ed.gen.minChip || 1;
 
   var until = $("ed-addon-until");
   until.innerHTML = "";
@@ -4207,6 +5043,19 @@ function renderStructureEditor(force){
   oEnd.value = 0; oEnd.textContent = "制限なし";
   until.appendChild(oEnd);
   until.value = String(ed.addonUntil || 0);
+
+  var chipsBody = $("ed-chips-body");
+  if(chipsBody){
+    if(!Array.isArray(ed.chips)) ed.chips = [];
+    chipsBody.innerHTML = ed.chips.length ? ed.chips.map(function(c, ci){
+      return '<tr>' +
+        '<td><input type="color" data-chip-idx="' + ci + '" data-chip-field="color" value="' + esc(c.color || "#ffffff") + '" aria-label="チップの色 ' + (ci+1) + '行目" /></td>' +
+        '<td><input type="text" maxlength="20" placeholder="例: 白" data-chip-idx="' + ci + '" data-chip-field="colorName" value="' + esc(c.colorName || "") + '" aria-label="チップの色名 ' + (ci+1) + '行目" /></td>' +
+        '<td><input type="number" min="1" step="any" inputmode="decimal" placeholder="100" data-chip-idx="' + ci + '" data-chip-field="value" value="' + esc(c.value > 0 ? String(c.value) : "") + '" aria-label="チップの点数 ' + (ci+1) + '行目" /></td>' +
+        '<td><button type="button" class="mini ghost" data-chip-del="' + ci + '" aria-label="' + (ci+1) + '行目のチップを削除">×</button></td>' +
+        '</tr>';
+    }).join("") : '<tr><td colspan="4" class="hint" style="text-align:center;padding:8px">未登録（「＋ チップ追加」から登録できます）</td></tr>';
+  }
 
   var body = $("ed-struct-body");
   body.innerHTML = "";
@@ -4281,7 +5130,9 @@ function saveEditorStructure(asNew){
     name: name, stack: ed.stack, addonChips: ed.addonChips,
     addonUntil: ed.addonUntil,
     gen: {levelMin:ed.gen.levelMin, targetHours:ed.gen.targetHours,
-          breakEvery:ed.gen.breakEvery, breakMin:ed.gen.breakMin},
+          breakEvery:ed.gen.breakEvery, breakMin:ed.gen.breakMin,
+          startBB:ed.gen.startBB||150, minChip:ed.gen.minChip||1},
+    chips: normalizeChips(ed.chips),
     levels: normalizeLevels(ed.levels)
   };
   if(targetId){
@@ -4293,6 +5144,7 @@ function saveEditorStructure(asNew){
   }
   ed.id = record.id;
   ed.name = record.name;
+  ed.chips = cloneChips(record.chips);
   ed.levels = cloneLevels(record.levels);
   save(); renderAll();
   renderStructureEditor(true);
@@ -4970,21 +5822,139 @@ $("tables-view").addEventListener("click", function(e){
 });
 
 /* タイマー */
-$("tm-play").addEventListener("click", function(){
-  timerFreeze();
-  var t = state.timer;
-  if(t.running){
-    t.running = false;
-    t.remainMs = Math.max(0, (t.endsAt || Date.now()) - Date.now());
-    t.endsAt = null;
-  }else{
-    var remain = t.remainMs != null ? t.remainMs : timerLevelDurMs(t.lv);
-    if(remain <= 0) remain = timerLevelDurMs(t.lv);
-    t.running = true;
-    t.endsAt = Date.now() + remain;
-    t.remainMs = null;
+syncSoundSettingsUI();
+$("tm-play").addEventListener("click", toggleTimerPlay);
+if($("mini-timer-play"))$("mini-timer-play").addEventListener("click", toggleTimerPlay);
+if($("mini-timer-open"))$("mini-timer-open").addEventListener("click", function(){
+  document.querySelector('nav.tabs button[data-tab="timer"]').click();
+});
+if($("tm-sound-enabled"))$("tm-sound-enabled").addEventListener("change", function(){
+  var s = readSoundSettings();
+  s.enabled = this.checked;
+  saveSoundSettings(s);
+  if(s.enabled) unlockTimerAudio();
+});
+if($("tm-sound-warn1m"))$("tm-sound-warn1m").addEventListener("change", function(){
+  var s = readSoundSettings();
+  s.warn1m = this.checked;
+  saveSoundSettings(s);
+  if(s.warn1m) unlockTimerAudio();
+});
+if($("tm-sound-volume"))$("tm-sound-volume").addEventListener("input", function(){
+  var s = readSoundSettings();
+  s.volume = Math.min(1, Math.max(0, Number(this.value) / 100));
+  saveSoundSettings(s);
+  if($("tm-sound-volume-val")) $("tm-sound-volume-val").textContent = Math.round(s.volume * 100) + "%";
+});
+if($("tm-sound-test"))$("tm-sound-test").addEventListener("click", function(){
+  unlockTimerAudio();
+  var prev = readSoundSettings();
+  if(!prev.enabled){
+    toast("通知音がオフになっています。オンにしてお試しください");
+    return;
   }
+  playTimerSound("level", false);
+});
+if($("tm-minus-1m"))$("tm-minus-1m").addEventListener("click", function(){
+  adjustTimerRemainMs(-60000);
+});
+if($("tm-plus-1m"))$("tm-plus-1m").addEventListener("click", function(){
+  adjustTimerRemainMs(60000);
+});
+if($("tm-set-time-btn"))$("tm-set-time-btn").addEventListener("click", function(){
+  var inp = $("tm-set-time");
+  if(inp && setTimerRemainFromInput(inp.value)) inp.value = "";
+});
+if($("tm-set-time"))$("tm-set-time").addEventListener("keydown", function(e){
+  if(e.key === "Enter"){
+    e.preventDefault();
+    if(setTimerRemainFromInput(this.value)) this.value = "";
+  }
+});
+if($("tm-fullscreen-btn"))$("tm-fullscreen-btn").addEventListener("click", function(){
+  toggleBoardFullscreen($("tm-board"));
+});
+if($("tm-start-at-apply"))$("tm-start-at-apply").addEventListener("click", function(){
+  var inp = $("tm-start-at");
+  if(!inp || !inp.value){
+    toast("開始予定時刻を入力してください");
+    return;
+  }
+  var ms = new Date(inp.value).getTime();
+  if(!Number.isFinite(ms)){
+    toast("開始予定時刻の形式を確認してください");
+    return;
+  }
+  if(state.timer.running){
+    toast("タイマー進行中は開始予定時刻を設定できません。停止してリセットしてから設定してください");
+    return;
+  }
+  state.timer.scheduledStartAt = ms;
+  state.timer.autoStart = !!($("tm-auto-start") && $("tm-auto-start").checked);
   save(); renderTimer();
+  toast("開始予定時刻を " + fmtDateTimeLabel(ms) + " に設定しました");
+});
+if($("tm-start-at-clear"))$("tm-start-at-clear").addEventListener("click", function(){
+  state.timer.scheduledStartAt = null;
+  if($("tm-start-at")) $("tm-start-at").value = "";
+  save(); renderTimer();
+  toast("開始予定時刻を解除しました");
+});
+if($("tm-auto-start"))$("tm-auto-start").addEventListener("change", function(){
+  state.timer.autoStart = !!this.checked;
+  save(); renderTimer();
+});
+/* タイマー用キーボードショートカット (#69) */
+document.addEventListener("keydown", function(e){
+  var modal = $("timer-confirm-modal");
+  var modalOpen = !!(modal && !modal.hidden);
+  if(e.key === "Escape"){
+    if(modalOpen){
+      e.preventDefault();
+      var onCancel = timerConfirmHandlers && timerConfirmHandlers.onCancel;
+      closeTimerConfirm();
+      if(typeof onCancel === "function") onCancel();
+      return;
+    }
+    var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+    if(nativeFs || activeFallbackFsBoard){
+      e.preventDefault();
+      exitBoardFullscreen();
+    }
+    return;
+  }
+  if(modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+  var target = e.target;
+  var tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+  if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)){
+    return;
+  }
+  if(e.key === "f" || e.key === "F"){
+    e.preventDefault();
+    toggleBoardFullscreen(IS_CHILD ? $("child-board") : $("tm-board"));
+    return;
+  }
+  if(IS_CHILD) return;
+  if(tag === "BUTTON" || tag === "A") return;
+  if(e.key === " " || e.code === "Space"){
+    e.preventDefault();
+    toggleTimerPlay();
+    return;
+  }
+  if(e.key === "ArrowLeft" || e.key === "ArrowRight"){
+    e.preventDefault();
+    var eff = timerEffective(Date.now());
+    var delta = e.key === "ArrowLeft" ? -1 : 1;
+    var nextIdx = Math.max(0, Math.min(state.timer.levels.length - 1, eff.idx + delta));
+    if(nextIdx === eff.idx) return;
+    var nextLabel = formatTimerLevelLabel(state.timer.levels, nextIdx);
+    openTimerConfirm({
+      title: delta < 0 ? "前のレベルに戻りますか？" : "次のレベルへ進みますか？",
+      body: formatTimerLevelLabel(state.timer.levels, eff.idx) + " から " + nextLabel + " へ移動します。",
+      okLabel: delta < 0 ? "前のレベルへ" : "次のレベルへ",
+      onOk: function(){ timerGoto(nextIdx, false); }
+    });
+  }
 });
 $("tm-next-btn").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx + 1, false);
@@ -4995,13 +5965,79 @@ $("tm-prev").addEventListener("click", function(){
 $("tm-reset").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx, false);
 });
-$("tm-jump-btn").addEventListener("click", function(){
-  timerGoto(Number($("tm-jump").value), true);
+$("tm-jump").addEventListener("change", function(){
+  tmJumpManual = true;
 });
-/* 保存済みストラクチャーの選択は、選択した時点で自動適用 */
+$("tm-jump-btn").addEventListener("click", function(){
+  var targetIdx = Number($("tm-jump").value);
+  if(isNaN(targetIdx) || targetIdx < 0 || targetIdx >= state.timer.levels.length) return;
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var targetLabel = formatTimerLevelLabel(state.timer.levels, targetIdx);
+  var targetDur = fmtTimerClock(timerLevelDurMs(targetIdx));
+  if(isTimerInProgress(now)){
+    var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
+    openTimerConfirm({
+      title: "指定レベルから開始しますか？",
+      body: "現在の " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）から " +
+        targetLabel + " へ移動します。残り時間は最初から（" + targetDur + "）になります。",
+      okLabel: "このレベルで開始",
+      onOk: function(){ timerGoto(targetIdx, true); }
+    });
+    return;
+  }
+  timerGoto(targetIdx, true);
+});
+/* 保存済みストラクチャーの選択: 進行中／途中停止中は確認モーダルを表示（#12） */
 $("tm-structure-select").addEventListener("change", function(){
-  var sv = savedById(this.value);
-  if(sv) applySavedStructure(sv);
+  var sel = this;
+  var sv = savedById(sel.value);
+  if(!sv) return;
+  var prevId = state.timer.appliedStructureId || "";
+  var now = Date.now();
+  if(!isTimerInProgress(now)){
+    applySavedStructure(sv, false);
+    return;
+  }
+  var eff = timerEffective(now);
+  var curLabel = formatTimerLevelLabel(state.timer.levels, eff.idx);
+  openTimerConfirm({
+    title: "ストラクチャーを切り替えますか？",
+    body: "現在 " + curLabel + "（残り " + fmtTimerClock(eff.remainMs) + "）です。「" + sv.name +
+      "」を最初から適用すると、レベル1の停止状態にリセットされます。",
+    okLabel: "最初から適用する",
+    okDanger: true,
+    altLabel: "今のレベルを保って切り替える",
+    onOk: function(){ applySavedStructure(sv, false); },
+    onAlt: function(){ applySavedStructure(sv, true); },
+    onCancel: function(){
+      if(prevId && savedById(prevId)) sel.value = prevId;
+      else renderTimerStructure();
+    }
+  });
+});
+$("tm-structure-undo-btn").addEventListener("click", restoreStructureUndo);
+$("tm-structure-undo-dismiss").addEventListener("click", hideStructureUndoBanner);
+$("timer-confirm-ok").addEventListener("click", function(){
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onOk === "function") h.onOk();
+});
+$("timer-confirm-alt").addEventListener("click", function(){
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onAlt === "function") h.onAlt();
+});
+$("timer-confirm-cancel").addEventListener("click", function(){
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onCancel === "function") h.onCancel();
+});
+$("timer-confirm-modal").addEventListener("click", function(e){
+  if(e.target !== this) return;
+  var h = timerConfirmHandlers;
+  closeTimerConfirm();
+  if(h && typeof h.onCancel === "function") h.onCancel();
 });
 $("tm-edit-structure").addEventListener("click", function(){
   document.querySelector('nav.tabs button[data-tab="structure"]').click();
@@ -5142,7 +6178,9 @@ $("ed-new").addEventListener("click", function(){
   state.structureEditor = {
     id: null, name: "", stack: 300, addonChips: 300, addonUntil: 0,
     gen: {playerCount: keepPlayers, playersManual: keepManual,
-          levelMin:30, targetHours:6, breakEvery:4, breakMin:10},
+          levelMin:30, targetHours:6, breakEvery:4, breakMin:10,
+          startBB:150, minChip:1},
+    chips: [],
     levels: [[30,1,2,2,0]]
   };
   save(); renderAll(); renderStructureEditor(true);
@@ -5165,7 +6203,8 @@ $("ed-addon-until").addEventListener("change", function(){
   save(); renderEditorMeta();
 });
 [["gen-level-min","levelMin"],["gen-target-hours","targetHours"],
- ["gen-break-every","breakEvery"],["gen-break-min","breakMin"]].forEach(function(pair){
+ ["gen-break-every","breakEvery"],["gen-break-min","breakMin"],
+ ["gen-start-bb","startBB"],["gen-min-chip","minChip"]].forEach(function(pair){
   $(pair[0]).addEventListener("input", function(){
     state.structureEditor.gen[pair[1]] = Number(this.value)||0;
     save(); renderEditorMeta();
@@ -5219,6 +6258,45 @@ $("ed-struct-body").addEventListener("click", function(e){
   }
   save(); renderAll(); renderStructureEditor(true);
 });
+if($("ed-add-chip"))$("ed-add-chip").addEventListener("click", function(){
+  if(!Array.isArray(state.structureEditor.chips)) state.structureEditor.chips = [];
+  if(state.structureEditor.chips.length >= 20){
+    toast("チップは最大20種類まで登録できます");
+    return;
+  }
+  var defaults = [
+    {color:"#f2f2f2",colorName:"白",value:100},
+    {color:"#d94545",colorName:"赤",value:500},
+    {color:"#2d8a5b",colorName:"緑",value:1000},
+    {color:"#2c6fb8",colorName:"青",value:5000},
+    {color:"#2b2b2b",colorName:"黒",value:10000}
+  ];
+  var preset = defaults[state.structureEditor.chips.length] || {color:"#888888",colorName:"",value:25000};
+  state.structureEditor.chips.push({color:preset.color,colorName:preset.colorName,value:preset.value});
+  save(); renderEditorMeta(); renderStructureEditor(true);
+});
+if($("ed-chips-body")){
+  $("ed-chips-body").addEventListener("input", function(e){
+    var idxAttr = e.target.dataset && e.target.dataset.chipIdx;
+    var field = e.target.dataset && e.target.dataset.chipField;
+    if(idxAttr === undefined || !field) return;
+    var idx = Number(idxAttr);
+    var chips = state.structureEditor.chips || [];
+    if(!chips[idx]) return;
+    if(field === "color") chips[idx].color = e.target.value;
+    else if(field === "colorName") chips[idx].colorName = e.target.value.slice(0, 20);
+    else if(field === "value") chips[idx].value = Math.max(0, Number(e.target.value) || 0);
+    save(); renderEditorMeta();
+  });
+  $("ed-chips-body").addEventListener("click", function(e){
+    var btn = e.target.closest("[data-chip-del]");
+    if(!btn) return;
+    var idx = Number(btn.dataset.chipDel);
+    if(!Array.isArray(state.structureEditor.chips)) return;
+    state.structureEditor.chips.splice(idx, 1);
+    save(); renderEditorMeta(); renderStructureEditor(true);
+  });
+}
 $("ed-add-level").addEventListener("click", function(){
   var levels = state.structureEditor.levels;
   var last = null;
@@ -5488,7 +6566,10 @@ function childSnapshot(){
       name:tournamentName,
       stack:state.timer.stack, addonChips:state.timer.addonChips,
       levels:state.timer.levels, lv:state.timer.lv, running:state.timer.running,
-      endsAt:state.timer.endsAt, remainMs:state.timer.remainMs
+      endsAt:state.timer.endsAt, remainMs:state.timer.remainMs,
+      scheduledStartAt:(typeof state.timer.scheduledStartAt==="number"&&Number.isFinite(state.timer.scheduledStartAt))
+        ? state.timer.scheduledStartAt : null,
+      chips:cloneChips(state.timer.chips)
     },
     entries:entriesCount(),
     busts:bustsCount(),
@@ -5687,16 +6768,56 @@ function childEffective(s, now){
 function childDisplayName(p){return p.name&&p.name.trim()?p.name.trim():String(p.no);}
 function renderChild(){
   if(!childState) return;
-  var s=childState, t=s.timer, eff=childEffective(s,Date.now()), L=t.levels[eff.idx], isBreak=L&&L[4]===1;
+  var childNow=Date.now();
+  var s=childState, t=s.timer, eff=childEffective(s,childNow), L=t.levels[eff.idx], isBreak=L&&L[4]===1;
+  var childDur0=(Number(t.levels[0]&&t.levels[0][0])||0)*60000;
+  var childCountdownMs=(!t.running&&!eff.finished&&eff.idx===0&&
+    (t.remainMs==null||t.remainMs>=childDur0)&&
+    typeof t.scheduledStartAt==="number"&&Number.isFinite(t.scheduledStartAt)&&
+    childNow<t.scheduledStartAt) ? (t.scheduledStartAt-childNow) : null;
   $("child-title").textContent=s.tournamentName||t.name||"—";
   var pn=0, numbers=[];
   t.levels.forEach(function(l,i){if(l[4]!==1){pn++;}numbers[i]=pn;});
-  $("child-level").textContent=eff.finished?"FINISHED":isBreak?"BREAK":"LEVEL "+numbers[eff.idx];
-  $("child-clock").textContent=fmtTimerClock(eff.remainMs);
+  $("child-level").textContent=childCountdownMs!=null?"開始まで":eff.finished?"FINISHED":isBreak?"BREAK":"LEVEL "+numbers[eff.idx];
+  var childClockEl=$("child-clock");
+  childClockEl.textContent=fmtTimerClock(childCountdownMs!=null?childCountdownMs:eff.remainMs);
+  if(eff.finished&&!childTimerLastFinished&&childTimerLastIdx!==-1){
+    childClockEl.classList.remove("flash");void childClockEl.offsetWidth;childClockEl.classList.add("flash");
+    if(t.running)playTimerSound("finish",true);
+  }else if(childTimerLastIdx!==-1&&eff.idx!==childTimerLastIdx){
+    childClockEl.classList.remove("flash");void childClockEl.offsetWidth;childClockEl.classList.add("flash");
+    if(t.running)playTimerSound(isBreak?"break":"level",true);
+  }
+  childTimerLastIdx=eff.idx;
+  childTimerLastFinished=!!eff.finished;
   var dur=(Number(L[0])||0)*60000;
-  $("child-progress").style.width=dur>0?Math.max(0,Math.min(100,100*(1-eff.remainMs/dur)))+"%":"100%";
+  $("child-progress").style.width=childCountdownMs!=null?"0%":(dur>0?Math.max(0,Math.min(100,100*(1-eff.remainMs/dur)))+"%":"100%");
   $("child-blinds").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[1])+" / "+fmtTimerNum(L[2]);
   $("child-ante").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[3]);
+  if($("child-next")){
+    var childNxt=null;
+    for(var cj=eff.idx+1;cj<t.levels.length;cj++){
+      if(t.levels[cj][4]!==1){childNxt=t.levels[cj];break;}
+    }
+    $("child-next").textContent=childNxt
+      ? fmtTimerNum(childNxt[1])+" / "+fmtTimerNum(childNxt[2])+" ("+fmtTimerNum(childNxt[3])+")"
+      : "—";
+  }
+  renderChipsBar("child-chips-bar","child-chips-list","child-colorup-alert",t.levels,eff.idx,t.chips);
+  if($("child-next-break")){
+    var cnb=null;
+    if(!eff.finished){
+      if(isBreak)cnb=0;
+      else{
+        var cTotal=eff.remainMs;
+        for(var cb=eff.idx+1;cb<t.levels.length;cb++){
+          if(t.levels[cb][4]===1){cnb=cTotal;break;}
+          cTotal+=(Number(t.levels[cb][0])||0)*60000;
+        }
+      }
+    }
+    $("child-next-break").textContent=cnb==null?"—":fmtTimerClock(cnb);
+  }
   var remain=s.entries-s.busts;
   $("child-players").textContent=Math.max(0,remain)+ " / "+s.entries;
   var total=s.entries*(t.stack||0)+(s.addons||0)*(t.addonChips||0);
@@ -5779,7 +6900,17 @@ function validSnapshot(s){
       !Array.isArray(t.levels)||t.levels.length<1||t.levels.length>500||
       !Number.isInteger(t.lv)||t.lv<0||t.lv>=t.levels.length||typeof t.running!=="boolean"||
       !(t.endsAt===null||Number.isFinite(t.endsAt))||
-      !(t.remainMs===null||Number.isFinite(t.remainMs)))return false;
+      !(t.remainMs===null||Number.isFinite(t.remainMs))||
+      !(t.scheduledStartAt===undefined||t.scheduledStartAt===null||Number.isFinite(t.scheduledStartAt)))return false;
+  if(t.chips!==undefined){
+    if(!Array.isArray(t.chips)||t.chips.length>20)return false;
+    for(var chi=0;chi<t.chips.length;chi++){
+      var chip=t.chips[chi];
+      if(!isRecord(chip)||typeof chip.color!=="string"||chip.color.length>20||
+          typeof chip.colorName!=="string"||chip.colorName.length>20||
+          !Number.isFinite(Number(chip.value))||Number(chip.value)<=0)return false;
+    }
+  }
   for(var li=0;li<t.levels.length;li++){
     var level=t.levels[li];
     if(!Array.isArray(level)||level.length!==5||
@@ -5942,6 +7073,32 @@ async function initChildMode(){
       channel.onmessage=function(e){acceptChildEnvelope(e.data);};
     }
   }catch(e){}
+  if($("child-sound-toggle")){
+    $("child-sound-toggle").checked=readChildSoundEnabled();
+    $("child-sound-toggle").addEventListener("change",function(){
+      saveChildSoundEnabled(this.checked);
+      if(this.checked){
+        unlockTimerAudio();
+        playTimerSound("level",true);
+      }else{
+        setSoundBlockedHint(false);
+      }
+    });
+  }
+  if($("child-fullscreen-btn")){
+    $("child-fullscreen-btn").addEventListener("click",function(){
+      toggleBoardFullscreen($("child-board"));
+    });
+  }
+  if($("child-wakelock-toggle")){
+    var wlOn=readChildWakeLockEnabled();
+    $("child-wakelock-toggle").checked=wlOn;
+    if(wlOn)syncWakeLock(true);
+    $("child-wakelock-toggle").addEventListener("change",function(){
+      saveChildWakeLockEnabled(this.checked);
+      syncWakeLock(this.checked);
+    });
+  }
   setInterval(renderChild,250);
   $("child-player-open").addEventListener("click",function(){
     var p=childPlayerByName($("child-player-name").value);

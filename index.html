@@ -379,6 +379,15 @@
     <div class="stat"><b id="st-tables">0</b><span>テーブル</span></div>
     <div class="stat"><b id="st-empty-seats">0</b><span>空き席</span></div>
   </div>
+  <div class="mini-timer" id="mini-timer" aria-label="現在のタイマー">
+    <button type="button" class="mini-timer-info" id="mini-timer-open" title="タイマータブを開く">
+      <span class="mini-timer-lv" id="mini-timer-level">LEVEL 1</span>
+      <span class="mini-timer-state" id="mini-timer-state" hidden>停止中</span>
+      <span class="mini-timer-clock" id="mini-timer-clock">--:--</span>
+      <span class="mini-timer-blinds" id="mini-timer-blinds">—</span>
+    </button>
+    <button type="button" class="mini-timer-play" id="mini-timer-play" aria-label="タイマー開始">▶</button>
+  </div>
 
   <nav class="tabs" role="tablist" aria-label="運営メニュー">
     <button role="tab" data-tab="players" aria-controls="panel-players" aria-selected="true">参加者</button>
@@ -464,8 +473,11 @@
 
   <!-- ============ タイマー（単体タイマーを統合） ============ -->
   <section class="panel tm" id="panel-timer">
-    <div class="tm-board" aria-label="トーナメント表示ボード">
-      <div class="tm-title" id="tm-title">—</div>
+    <div class="tm-board" id="tm-board" aria-label="トーナメント表示ボード">
+      <div class="tm-board-head">
+        <div class="tm-title" id="tm-title">—</div>
+        <button type="button" class="mini tm-fs-btn" id="tm-fullscreen-btn" aria-label="全画面表示">全画面</button>
+      </div>
       <div class="tm-main">
         <div class="tm-center">
           <div class="tm-level"><span id="tm-level">LEVEL —</span><span class="tm-paused" id="tm-paused" hidden>PAUSED</span></div>
@@ -478,7 +490,8 @@
           </div>
         </div>
         <div class="tm-right">
-          <div class="tm-stat"><div class="tm-label">NEXT BREAK</div><div class="val" id="tm-next-break">—</div></div>
+          <div class="tm-stat"><div class="tm-label">NEXT BREAK</div><div class="val" id="tm-next-break">—</div><div class="tm-sub" id="tm-next-break-at"></div></div>
+          <div class="tm-stat"><div class="tm-label">EST. END</div><div class="val" id="tm-est-end">—</div><div class="tm-sub" id="tm-est-end-note"></div></div>
           <div class="tm-stat"><div class="tm-label">PLAYERS</div><div class="val"><span id="tm-players">—</span> <small id="tm-players-sub"></small></div></div>
           <div class="tm-stat"><div class="tm-label">AVG STACK</div><div class="val" id="tm-avg">—</div></div>
           <div class="tm-pair">
@@ -491,6 +504,10 @@
           </div>
         </div>
       </div>
+      <div class="tm-chips-bar" id="tm-chips-bar" hidden>
+        <div class="tm-chips-list" id="tm-chips-list"></div>
+        <div class="tm-colorup-alert" id="tm-colorup-alert" hidden></div>
+      </div>
     </div>
 
     <div class="box">
@@ -501,15 +518,52 @@
         <button id="tm-next-btn" aria-label="Next level">→</button>
         <button id="tm-reset" aria-label="Reset level">↺</button>
       </div>
+      <div class="tm-adjust">
+        <button type="button" class="mini" id="tm-minus-1m">−1分</button>
+        <button type="button" class="mini" id="tm-plus-1m">＋1分</button>
+        <input id="tm-set-time" type="text" placeholder="MM:SS" aria-label="残り時間を直接入力" autocomplete="off" />
+        <button type="button" class="mini" id="tm-set-time-btn">時間反映</button>
+      </div>
       <div class="tm-jump">
         <label for="tm-jump" style="margin:0;font-size:13px;color:var(--ink)">指定レベルから開始:</label>
         <select id="tm-jump"></select>
         <button class="mini" id="tm-jump-btn" style="min-height:44px">このレベルで開始</button>
       </div>
+      <p class="tm-shortcuts" aria-label="キーボードショートカット">
+        <span><kbd>Space</kbd> 開始/停止</span>
+        <span><kbd>←</kbd><kbd>→</kbd> 前/次のレベル（確認あり）</span>
+        <span><kbd>F</kbd> 全画面</span>
+        <span><kbd>Esc</kbd> 全画面終了 / 閉じる</span>
+      </p>
       <div class="tm-counters">
         <div class="tm-counter"><div class="c-label">ENTRIES</div><div class="c-val" id="tm-cnt-entries">0</div></div>
         <div class="tm-counter"><div class="c-label">BUSTS</div><div class="c-val" id="tm-cnt-busts">0</div></div>
         <div class="tm-counter"><div class="c-label">ADD-ON</div><div class="c-val" id="tm-cnt-addons">0</div></div>
+      </div>
+      <div class="tm-options mt">
+        <div class="tm-opt-row">
+          <label for="tm-start-at" class="tm-vol-label" style="min-width:auto">開始予定時刻</label>
+          <input id="tm-start-at" type="datetime-local" style="flex:1 1 180px;min-height:38px" />
+          <label class="tm-check"><input type="checkbox" id="tm-auto-start" />時刻になったら自動開始</label>
+        </div>
+        <div class="row">
+          <button type="button" class="mini" id="tm-start-at-apply">開始時刻を設定</button>
+          <button type="button" class="mini ghost" id="tm-start-at-clear">解除</button>
+        </div>
+        <p class="hint" id="tm-start-at-status" hidden></p>
+      </div>
+      <div class="tm-options mt">
+        <div class="tm-opt-row">
+          <label class="tm-check"><input type="checkbox" id="tm-sound-enabled" />通知音（レベル切替・ブレイク・終了）</label>
+          <label class="tm-check"><input type="checkbox" id="tm-sound-warn1m" />残り1分の予告音</label>
+        </div>
+        <div class="tm-opt-row">
+          <label for="tm-sound-volume" class="tm-vol-label">音量 <span id="tm-sound-volume-val">70%</span></label>
+          <input type="range" id="tm-sound-volume" min="0" max="100" step="5" value="70" />
+          <button type="button" class="mini" id="tm-sound-test">テスト再生</button>
+        </div>
+        <p class="hint" id="tm-sound-blocked-note" hidden>ブラウザの制限で音を自動再生できません。「開始」または「テスト再生」を押して有効にしてください。</p>
+        <p class="hint" id="tm-wakelock-note" hidden></p>
       </div>
     </div>
 
@@ -523,6 +577,18 @@
       </div>
       <div class="row mt">
         <button id="tm-edit-structure">ストラクチャータブで編集・保存</button>
+      </div>
+      <details class="bulk mt" id="tm-schedule-details">
+        <summary>レベルごとの開始予定時刻を表示</summary>
+        <p class="hint" id="tm-schedule-note" style="margin:6px 0"></p>
+        <div id="tm-schedule-list"></div>
+      </details>
+      <div class="conflict-banner mt" id="tm-structure-undo-banner" role="status" hidden>
+        <span id="tm-structure-undo-text">ストラクチャーを切り替えました。</span>
+        <div class="row" style="flex:none">
+          <button type="button" class="mini primary" id="tm-structure-undo-btn">元に戻す</button>
+          <button type="button" class="mini ghost" id="tm-structure-undo-dismiss">閉じる</button>
+        </div>
       </div>
     </div>
 
@@ -603,9 +669,32 @@
           <label for="gen-break-min">ブレイク時間（分）</label>
           <input id="gen-break-min" type="number" inputmode="numeric" min="0" />
         </div>
+        <div>
+          <label for="gen-start-bb">開始時のスタック（BB数）</label>
+          <input id="gen-start-bb" type="number" inputmode="numeric" min="10" max="1000" step="10" placeholder="150" />
+        </div>
+        <div>
+          <label for="gen-min-chip">最小チップの点数</label>
+          <input id="gen-min-chip" type="number" inputmode="numeric" min="1" step="1" placeholder="1" />
+        </div>
       </div>
+      <p class="warn" id="gen-warn" hidden></p>
       <div class="row mt">
         <button id="generate-structure">生成する</button>
+      </div>
+
+      <h3>チップ構成（任意）</h3>
+      <p class="hint" style="margin:0 0 8px">チップの色と点数を登録すると、タイマー画面（親・子）に表示され、ブレイク時に不要になるチップの色替えを知らせます。</p>
+      <div style="overflow-x:auto">
+        <table class="tm-struct tm-chips-table" aria-label="チップ構成">
+          <thead><tr>
+            <th style="width:48px">色</th><th>色名</th><th style="width:110px">点数</th><th style="width:48px">削除</th>
+          </tr></thead>
+          <tbody id="ed-chips-body"></tbody>
+        </table>
+      </div>
+      <div class="row mt">
+        <button type="button" class="mini" id="ed-add-chip">＋ チップ追加</button>
       </div>
 
       <h3>レベル<span class="num" id="editor-summary" style="margin-left:8px"></span></h3>
@@ -708,8 +797,11 @@
   <div class="viewer-card" id="child-sync-status">
     親タイマーとの接続を確認しています…
   </div>
-  <div class="tm-board" aria-label="子タイマー表示ボード">
-    <div class="tm-title" id="child-title">—</div>
+  <div class="tm-board" id="child-board" aria-label="子タイマー表示ボード">
+    <div class="tm-board-head">
+      <div class="tm-title" id="child-title">—</div>
+      <button type="button" class="mini tm-fs-btn" id="child-fullscreen-btn" aria-label="全画面表示">全画面</button>
+    </div>
     <div class="tm-main">
       <div class="tm-center">
         <div class="tm-level"><span id="child-level">LEVEL —</span></div>
@@ -718,13 +810,27 @@
         <div class="tm-rows">
           <div class="tm-crow"><span class="tm-label">BLINDS</span><span class="tm-big" id="child-blinds">—</span></div>
           <div class="tm-crow"><span class="tm-label">ANTE</span><span class="tm-big" id="child-ante">—</span></div>
+          <div class="tm-crow"><span class="tm-label">NEXT LEVEL</span><span class="tm-mid" id="child-next">—</span></div>
         </div>
       </div>
       <div class="tm-right">
+        <div class="tm-stat"><div class="tm-label">NEXT BREAK</div><div class="val" id="child-next-break">—</div></div>
         <div class="tm-stat"><div class="tm-label">PLAYERS</div><div class="val" id="child-players">—</div></div>
         <div class="tm-stat"><div class="tm-label">AVG STACK</div><div class="val" id="child-avg">—</div></div>
       </div>
     </div>
+    <div class="tm-chips-bar" id="child-chips-bar" hidden>
+      <div class="tm-chips-list" id="child-chips-list"></div>
+      <div class="tm-colorup-alert" id="child-colorup-alert" hidden></div>
+    </div>
+  </div>
+  <div class="viewer-card tm-options-card">
+    <div class="tm-opt-row">
+      <label class="tm-check"><input type="checkbox" id="child-sound-toggle" />この端末で通知音を鳴らす</label>
+      <label class="tm-check"><input type="checkbox" id="child-wakelock-toggle" />画面を消さない（常時点灯）</label>
+    </div>
+    <p class="hint" id="child-sound-blocked-note" hidden>ブラウザの制限で音を自動再生できません。チェックを入れ直して有効にしてください。</p>
+    <p class="hint" id="child-wakelock-note" hidden></p>
   </div>
 
   <div class="viewer-card">
@@ -753,6 +859,18 @@
       <a href="terms.html">利用規約</a>
     </nav>
   </footer>
+</div>
+
+<div class="tm-modal-backdrop" id="timer-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="timer-confirm-title" hidden>
+  <div class="tm-modal">
+    <h2 id="timer-confirm-title">確認</h2>
+    <p id="timer-confirm-body"></p>
+    <div class="row mt" id="timer-confirm-actions">
+      <button type="button" class="primary" id="timer-confirm-ok">実行する</button>
+      <button type="button" id="timer-confirm-alt" hidden>別の選択</button>
+      <button type="button" class="ghost" id="timer-confirm-cancel">キャンセル</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast" role="status"></div>
