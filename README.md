@@ -67,6 +67,21 @@ https://dealth.mokusei.date/?room=<ランダムルームID>&pk=<公開署名鍵>
 - 同期スナップショットはSupabase Edge Functionで署名検証された後にSupabase Realtime Broadcastへ配信されます。中継機能はAES復号鍵を受け取りません。
 - ブラウザデータを削除すると保存内容も消えるため、運営端末のブラウザデータは保持してください（必要に応じてJSONファイルへ控えを書き出せます）。
 
+## ファイル構成
+
+| ファイル | 中身 |
+| --- | --- |
+| `index.html` | 運営画面と子タイマー画面のHTML |
+| `css/app.css` | 画面のスタイル |
+| `js/app.js` | アプリの処理 |
+| `js/https-redirect.js` | HTTPで開かれたときにHTTPSへ移す処理 |
+| `sw.js` | オフライン用のキャッシュと、新しい版の通知 |
+| `vendor/` | 同梱している外部スクリプト |
+| `supabase-config.js` | Supabaseの接続先 |
+| `supabase/`、`supabase.sql` | Edge Functionとデータベースの定義 |
+
+`index.html`、`css/`、`js/` のどれかを変えて公開するときは、`sw.js` の `ASSET_VERSION` と、`index.html` の3か所の `?v=` を同じ番号に上げてください。上げないと、開いたことのある端末に新しい版が届きません。
+
 ## ローカル起動
 
 リポジトリ直下で次を実行します。
