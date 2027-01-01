@@ -473,8 +473,11 @@
 
   <!-- ============ タイマー（単体タイマーを統合） ============ -->
   <section class="panel tm" id="panel-timer">
-    <div class="tm-board" aria-label="トーナメント表示ボード">
-      <div class="tm-title" id="tm-title">—</div>
+    <div class="tm-board" id="tm-board" aria-label="トーナメント表示ボード">
+      <div class="tm-board-head">
+        <div class="tm-title" id="tm-title">—</div>
+        <button type="button" class="mini tm-fs-btn" id="tm-fullscreen-btn" aria-label="全画面表示">全画面</button>
+      </div>
       <div class="tm-main">
         <div class="tm-center">
           <div class="tm-level"><span id="tm-level">LEVEL —</span><span class="tm-paused" id="tm-paused" hidden>PAUSED</span></div>
@@ -509,6 +512,12 @@
         <button class="primary" id="tm-play" aria-label="Start">▶</button>
         <button id="tm-next-btn" aria-label="Next level">→</button>
         <button id="tm-reset" aria-label="Reset level">↺</button>
+      </div>
+      <div class="tm-adjust">
+        <button type="button" class="mini" id="tm-minus-1m">−1分</button>
+        <button type="button" class="mini" id="tm-plus-1m">＋1分</button>
+        <input id="tm-set-time" type="text" placeholder="MM:SS" aria-label="残り時間を直接入力" autocomplete="off" />
+        <button type="button" class="mini" id="tm-set-time-btn">時間反映</button>
       </div>
       <div class="tm-jump">
         <label for="tm-jump" style="margin:0;font-size:13px;color:var(--ink)">指定レベルから開始:</label>
@@ -632,7 +641,16 @@
           <label for="gen-break-min">ブレイク時間（分）</label>
           <input id="gen-break-min" type="number" inputmode="numeric" min="0" />
         </div>
+        <div>
+          <label for="gen-start-bb">開始時のスタック（BB数）</label>
+          <input id="gen-start-bb" type="number" inputmode="numeric" min="10" max="1000" step="10" placeholder="150" />
+        </div>
+        <div>
+          <label for="gen-min-chip">最小チップの点数</label>
+          <input id="gen-min-chip" type="number" inputmode="numeric" min="1" step="1" placeholder="1" />
+        </div>
       </div>
+      <p class="warn" id="gen-warn" hidden></p>
       <div class="row mt">
         <button id="generate-structure">生成する</button>
       </div>
@@ -737,8 +755,11 @@
   <div class="viewer-card" id="child-sync-status">
     親タイマーとの接続を確認しています…
   </div>
-  <div class="tm-board" aria-label="子タイマー表示ボード">
-    <div class="tm-title" id="child-title">—</div>
+  <div class="tm-board" id="child-board" aria-label="子タイマー表示ボード">
+    <div class="tm-board-head">
+      <div class="tm-title" id="child-title">—</div>
+      <button type="button" class="mini tm-fs-btn" id="child-fullscreen-btn" aria-label="全画面表示">全画面</button>
+    </div>
     <div class="tm-main">
       <div class="tm-center">
         <div class="tm-level"><span id="child-level">LEVEL —</span></div>
@@ -747,9 +768,11 @@
         <div class="tm-rows">
           <div class="tm-crow"><span class="tm-label">BLINDS</span><span class="tm-big" id="child-blinds">—</span></div>
           <div class="tm-crow"><span class="tm-label">ANTE</span><span class="tm-big" id="child-ante">—</span></div>
+          <div class="tm-crow"><span class="tm-label">NEXT LEVEL</span><span class="tm-mid" id="child-next">—</span></div>
         </div>
       </div>
       <div class="tm-right">
+        <div class="tm-stat"><div class="tm-label">NEXT BREAK</div><div class="val" id="child-next-break">—</div></div>
         <div class="tm-stat"><div class="tm-label">PLAYERS</div><div class="val" id="child-players">—</div></div>
         <div class="tm-stat"><div class="tm-label">AVG STACK</div><div class="val" id="child-avg">—</div></div>
       </div>

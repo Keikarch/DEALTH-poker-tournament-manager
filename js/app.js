@@ -116,7 +116,9 @@ function normalizeGenObject(rawGen){
     targetHours: Number(rawGen.targetHours) > 0 ? Number(rawGen.targetHours) : base.targetHours,
     breakEvery: Number(rawGen.breakEvery) >= 1 ? Number(rawGen.breakEvery) : base.breakEvery,
     breakMin: rawGen.breakMin != null && Number.isFinite(Number(rawGen.breakMin)) && Number(rawGen.breakMin) >= 0
-      ? Number(rawGen.breakMin) : base.breakMin
+      ? Number(rawGen.breakMin) : base.breakMin,
+    startBB: Number(rawGen.startBB) >= 10 ? Math.min(1000, Math.round(Number(rawGen.startBB))) : base.startBB,
+    minChip: Number(rawGen.minChip) >= 1 ? Math.round(Number(rawGen.minChip)) : base.minChip
   };
 }
 function newTemplateId(list){
@@ -3786,7 +3788,7 @@ function snapBB(target, prev){
    levels は [分, SB, BB, Ante, ブレイクなら1]。
    ================================================================ */
 function defaultGenParams(){
-  return {levelMin:30, targetHours:6, breakEvery:4, breakMin:10};
+  return {levelMin:30, targetHours:6, breakEvery:4, breakMin:10, startBB:150, minChip:1};
 }
 function cloneLevels(levels){
   return (Array.isArray(levels) ? levels : []).filter(Array.isArray).map(function(l){ return l.slice(); });
@@ -3893,44 +3895,83 @@ function editorDirty(){
       levels: normalizeLevels(sv.levels)
     });
 }
+function snapBlindStep(raw, minChip, minAllowed){
+  var chip = Math.max(1, Math.round(Number(minChip) || 1));
+  var step = chip * 2; /* SB=BB/2 も最小チップの倍数になるように BB は 2*minChip の倍数で揃える */
+  var base = Math.max(Number(minAllowed) || step, Number(raw) || step);
+  var nice = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+  var scaled = base / chip;
+  var exp = Math.pow(10, Math.floor(Math.log10(Math.max(1, scaled))));
+  var best = null;
+  for(var p = exp / 10; p <= exp * 100 && best == null; p *= 10){
+    for(var i = 0; i < nice.length; i++){
+      var cand = Math.round(nice[i] * p) * chip;
+      if(cand >= base && cand % step === 0){
+        best = cand;
+        break;
+      }
+    }
+  }
+  if(best == null){
+    best = Math.ceil(base / step) * step;
+  }
+  return Math.max(step, best);
+}
 /* 生成は下書きの表に入れるだけ。保存・適用は別操作 */
 function generateStructure(){
   var ed = state.structureEditor, gen = ed.gen;
-  var stack = Math.max(1, ed.stack||300);
-  var players = Math.max(2, gen.playerCount||2);
-  var levelMin = Math.max(1, gen.levelMin||30);
-  var targetMin = Math.max(levelMin, (gen.targetHours||6)*60);
-  var breakEvery = Math.max(1, gen.breakEvery||4);
-  var breakMin = Math.max(0, gen.breakMin||0);
+  var stack = Math.max(1, Number(ed.stack) || 300);
+  var players = Math.max(2, Number(gen.playerCount) || 2);
+  var levelMin = Math.max(1, Number(gen.levelMin) || 30);
+  var targetMin = Math.max(levelMin, (Number(gen.targetHours) || 6) * 60);
+  var breakEvery = Math.max(1, Number(gen.breakEvery) || 4);
+  var breakMin = Math.max(0, Number(gen.breakMin) || 0);
+  var startBBCount = Math.max(10, Math.min(1000, Number(gen.startBB) || 150));
+  var minChip = Math.max(1, Math.round(Number(gen.minChip) || 1));
 
   /* 目標時間に収まるレベル数を数える（ブレイク込み） */
   var levelCount = 0, elapsed = 0;
   while(true){
-    var need = levelMin + ((levelCount>0 && levelCount % breakEvery === 0) ? breakMin : 0);
+    var need = levelMin + ((levelCount > 0 && levelCount % breakEvery === 0) ? breakMin : 0);
     if(elapsed + need > targetMin && levelCount >= 1) break;
     elapsed += need; levelCount++;
     if(levelCount >= 60) break;
   }
 
-  /* 最終レベルの目安: 総チップの1/20 ≒ ヘッズアップ平均スタック10BB。
-     そこへ届く上昇率を逆算し、急すぎ/緩すぎを抑える。 */
+  var step = minChip * 2;
+  var startBB = snapBlindStep(Math.max(step, stack / startBBCount), minChip, step);
+  /* 最終レベルの目安: 総チップの1/20 ≒ ヘッズアップ平均スタック10BB */
   var totalChips = stack * players;
-  var finalBB = Math.max(4, totalChips / 20);
-  var growth = levelCount > 1 ? Math.pow(finalBB/2, 1/(levelCount-1)) : 1.4;
-  growth = Math.min(1.65, Math.max(1.2, growth));
+  var targetFinalBB = Math.max(startBB * 2, totalChips / 20);
+  var rawGrowth = levelCount > 1 ? Math.pow(targetFinalBB / startBB, 1 / (levelCount - 1)) : 1.4;
+  var growth = Math.min(2.0, Math.max(1.2, rawGrowth));
 
-  var levels = [], bb = 2;
-  for(var lv=1; lv<=levelCount; lv++){
-    if(lv > 1 && (lv-1) % breakEvery === 0 && breakMin > 0)
-      levels.push([breakMin,0,0,0,1]);
-    /* 目標額は開始額から直接計算し、丸め誤差を積み上げない */
-    if(lv > 1) bb = snapBB(2 * Math.pow(growth, lv-1), bb);
-    levels.push([levelMin, bb/2, bb, bb, 0]);
+  var levels = [], bb = startBB;
+  for(var lv = 1; lv <= levelCount; lv++){
+    if(lv > 1 && (lv - 1) % breakEvery === 0 && breakMin > 0)
+      levels.push([breakMin, 0, 0, 0, 1]);
+    if(lv > 1){
+      var nextTarget = startBB * Math.pow(growth, lv - 1);
+      bb = snapBlindStep(nextTarget, minChip, bb + step);
+    }
+    levels.push([levelMin, bb / 2, bb, bb, 0]);
   }
   ed.levels = levels;
+
+  var warnEl = $("gen-warn");
+  if(warnEl){
+    if(bb < targetFinalBB * 0.65 || rawGrowth > 2.0){
+      warnEl.textContent = "設定した総時間では終盤の目安ブラインド（BB " + fmtTimerNum(Math.round(targetFinalBB)) +
+        " 前後）まで上げきれない可能性があります。目標時間または開始BB数・1レベルの時間を見直してください。";
+      warnEl.hidden = false;
+    }else{
+      warnEl.textContent = "";
+      warnEl.hidden = true;
+    }
+  }
   save(); renderAll();
   renderStructureEditor(true);
-  toast(levelCount + "レベルで生成しました。名前をつけて保存してください");
+  toast(levelCount + "レベル（" + fmtTimerNum(startBB / 2) + "/" + fmtTimerNum(startBB) + "〜）で生成しました");
 }
 function fmtClock(min){
   var h = Math.floor(min/60), m = min%60;
@@ -4452,6 +4493,116 @@ function timerGoto(idx, autoStart){
   save(); renderTimer();
   syncWakeLock(!!t.running);
 }
+/* 残り時間の±1分調整・直接入力（動作／停止の状態は変えず、1分未満でのマイナスは0秒止め） (#42) */
+function adjustTimerRemainMs(deltaMs){
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var t = state.timer;
+  if(eff.finished){
+    toast("全レベルが終了しています");
+    return;
+  }
+  t.lv = eff.idx;
+  var minRemain = (eff.running && deltaMs < 0) ? 1000 : 0;
+  var nextRemain = Math.max(minRemain, eff.remainMs + deltaMs);
+  if(eff.running){
+    t.endsAt = now + nextRemain;
+    t.remainMs = null;
+  }else{
+    t.remainMs = nextRemain;
+    t.endsAt = null;
+  }
+  timerWarn1mPlayedIdx = -1;
+  save(); renderTimer();
+}
+function parseRemainTimeInput(raw){
+  var s = String(raw || "").trim();
+  if(!s) return null;
+  if(/^\d+$/.test(s)){
+    var minsOnly = Number(s);
+    return Number.isFinite(minsOnly) && minsOnly >= 0 && minsOnly <= 600 ? minsOnly * 60000 : null;
+  }
+  var m = s.match(/^(\d{1,3}):([0-5]?\d)$/);
+  if(m){
+    return (Number(m[1]) * 60 + Number(m[2])) * 1000;
+  }
+  var mh = s.match(/^(\d{1,2}):([0-5]?\d):([0-5]?\d)$/);
+  if(mh){
+    return (Number(mh[1]) * 3600 + Number(mh[2]) * 60 + Number(mh[3])) * 1000;
+  }
+  return null;
+}
+function setTimerRemainFromInput(raw){
+  var ms = parseRemainTimeInput(raw);
+  if(ms == null){
+    toast("MM:SS（例: 15:00）または分数で入力してください");
+    return false;
+  }
+  var now = Date.now();
+  var eff = timerEffective(now);
+  var t = state.timer;
+  t.lv = eff.idx;
+  var nextMs = (eff.running && ms === 0) ? 1000 : ms;
+  if(eff.running){
+    t.endsAt = now + nextMs;
+    t.remainMs = null;
+  }else{
+    t.remainMs = nextMs;
+    t.endsAt = null;
+  }
+  timerWarn1mPlayedIdx = -1;
+  save(); renderTimer();
+  toast("残り時間を " + fmtTimerClock(nextMs) + " に設定しました");
+  return true;
+}
+
+/* 全画面表示ボード: Fullscreen API が使えない環境では CSS 固定表示へフォールバック (#14) */
+var activeFallbackFsBoard = null;
+function syncFullscreenButtons(){
+  var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+  [["tm-board","tm-fullscreen-btn"],["child-board","child-fullscreen-btn"]].forEach(function(pair){
+    var b = $(pair[0]), btn = $(pair[1]);
+    if(!b || !btn) return;
+    var on = nativeFs === b || activeFallbackFsBoard === b;
+    b.classList.toggle("is-fullscreen", activeFallbackFsBoard === b);
+    btn.textContent = on ? "終了" : "全画面";
+    btn.setAttribute("aria-label", on ? "全画面を終了" : "全画面表示");
+  });
+}
+function exitBoardFullscreen(){
+  var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+  if(nativeFs){
+    if(document.exitFullscreen) document.exitFullscreen().catch(function(){});
+    else if(document.webkitExitFullscreen) document.webkitExitFullscreen();
+  }
+  activeFallbackFsBoard = null;
+  syncFullscreenButtons();
+}
+function toggleBoardFullscreen(boardEl){
+  if(!boardEl) return;
+  var nativeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+  if(nativeFs === boardEl || activeFallbackFsBoard === boardEl){
+    exitBoardFullscreen();
+    return;
+  }
+  var req = boardEl.requestFullscreen || boardEl.webkitRequestFullscreen;
+  if(typeof req === "function"){
+    try{
+      var p = req.call(boardEl);
+      if(p && typeof p.catch === "function"){
+        p.catch(function(){
+          activeFallbackFsBoard = boardEl;
+          syncFullscreenButtons();
+        });
+      }
+      return;
+    }catch(e){}
+  }
+  activeFallbackFsBoard = boardEl;
+  syncFullscreenButtons();
+}
+document.addEventListener("fullscreenchange", syncFullscreenButtons);
+document.addEventListener("webkitfullscreenchange", syncFullscreenButtons);
 /* 保存済みストラクチャーをタイマーに適用。keepCurrentLevel=true なら今のレベルと残り時間を保つ（#12） */
 function applySavedStructure(sv, keepCurrentLevel){
   var t = state.timer;
@@ -4564,6 +4715,8 @@ function renderStructureEditor(force){
   $("gen-target-hours").value = ed.gen.targetHours;
   $("gen-break-every").value = ed.gen.breakEvery;
   $("gen-break-min").value = ed.gen.breakMin;
+  if($("gen-start-bb")) $("gen-start-bb").value = ed.gen.startBB || 150;
+  if($("gen-min-chip")) $("gen-min-chip").value = ed.gen.minChip || 1;
 
   var until = $("ed-addon-until");
   until.innerHTML = "";
@@ -5374,6 +5527,25 @@ if($("tm-sound-test"))$("tm-sound-test").addEventListener("click", function(){
   }
   playTimerSound("level", false);
 });
+if($("tm-minus-1m"))$("tm-minus-1m").addEventListener("click", function(){
+  adjustTimerRemainMs(-60000);
+});
+if($("tm-plus-1m"))$("tm-plus-1m").addEventListener("click", function(){
+  adjustTimerRemainMs(60000);
+});
+if($("tm-set-time-btn"))$("tm-set-time-btn").addEventListener("click", function(){
+  var inp = $("tm-set-time");
+  if(inp && setTimerRemainFromInput(inp.value)) inp.value = "";
+});
+if($("tm-set-time"))$("tm-set-time").addEventListener("keydown", function(e){
+  if(e.key === "Enter"){
+    e.preventDefault();
+    if(setTimerRemainFromInput(this.value)) this.value = "";
+  }
+});
+if($("tm-fullscreen-btn"))$("tm-fullscreen-btn").addEventListener("click", function(){
+  toggleBoardFullscreen($("tm-board"));
+});
 $("tm-next-btn").addEventListener("click", function(){
   timerGoto(timerEffective(Date.now()).idx + 1, false);
 });
@@ -5619,7 +5791,8 @@ $("ed-addon-until").addEventListener("change", function(){
   save(); renderEditorMeta();
 });
 [["gen-level-min","levelMin"],["gen-target-hours","targetHours"],
- ["gen-break-every","breakEvery"],["gen-break-min","breakMin"]].forEach(function(pair){
+ ["gen-break-every","breakEvery"],["gen-break-min","breakMin"],
+ ["gen-start-bb","startBB"],["gen-min-chip","minChip"]].forEach(function(pair){
   $(pair[0]).addEventListener("input", function(){
     state.structureEditor.gen[pair[1]] = Number(this.value)||0;
     save(); renderEditorMeta();
@@ -6161,6 +6334,29 @@ function renderChild(){
   $("child-progress").style.width=dur>0?Math.max(0,Math.min(100,100*(1-eff.remainMs/dur)))+"%":"100%";
   $("child-blinds").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[1])+" / "+fmtTimerNum(L[2]);
   $("child-ante").textContent=isBreak||eff.finished?"—":fmtTimerNum(L[3]);
+  if($("child-next")){
+    var childNxt=null;
+    for(var cj=eff.idx+1;cj<t.levels.length;cj++){
+      if(t.levels[cj][4]!==1){childNxt=t.levels[cj];break;}
+    }
+    $("child-next").textContent=childNxt
+      ? fmtTimerNum(childNxt[1])+" / "+fmtTimerNum(childNxt[2])+" ("+fmtTimerNum(childNxt[3])+")"
+      : "—";
+  }
+  if($("child-next-break")){
+    var cnb=null;
+    if(!eff.finished){
+      if(isBreak)cnb=0;
+      else{
+        var cTotal=eff.remainMs;
+        for(var cb=eff.idx+1;cb<t.levels.length;cb++){
+          if(t.levels[cb][4]===1){cnb=cTotal;break;}
+          cTotal+=(Number(t.levels[cb][0])||0)*60000;
+        }
+      }
+    }
+    $("child-next-break").textContent=cnb==null?"—":fmtTimerClock(cnb);
+  }
   var remain=s.entries-s.busts;
   $("child-players").textContent=Math.max(0,remain)+ " / "+s.entries;
   var total=s.entries*(t.stack||0)+(s.addons||0)*(t.addonChips||0);
@@ -6416,6 +6612,11 @@ async function initChildMode(){
       }else{
         setSoundBlockedHint(false);
       }
+    });
+  }
+  if($("child-fullscreen-btn")){
+    $("child-fullscreen-btn").addEventListener("click",function(){
+      toggleBoardFullscreen($("child-board"));
     });
   }
   if($("child-wakelock-toggle")){
