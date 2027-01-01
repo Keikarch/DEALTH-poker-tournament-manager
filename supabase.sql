@@ -76,3 +76,21 @@ create policy "Users delete their history"
 on public.dealth_tournament_history for delete
 to authenticated
 using ((select auth.uid()) = user_id);
+
+drop policy if exists "Anon can receive timer broadcasts" on realtime.messages;
+create policy "Anon can receive timer broadcasts"
+on realtime.messages
+for select
+to anon
+using (
+  realtime.messages.extension = 'broadcast'
+  and (select realtime.topic()) ~ '^poker-timer-[A-Za-z0-9_-]{22}-[A-Za-z0-9_-]{22}$'
+);
+
+drop policy if exists "Deny anon Realtime publishes" on realtime.messages;
+create policy "Deny anon Realtime publishes"
+on realtime.messages
+as restrictive
+for insert
+to anon
+with check (false);
